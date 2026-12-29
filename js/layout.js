@@ -65,20 +65,15 @@ export function layout(people, meId) {
   const shift = root.x;
   all.forEach(n => { n.x -= shift; n.y = -n.gen * ROW; });
 
-  // 4. Veze koje nisu grane crtaju se kao tanke vitice.
-  const vines = [];
-  const linked = (a, b) => nodes.get(a)?.parent?.id === b || nodes.get(b)?.parent?.id === a;
-  const seen = new Set();
-  const vine = (a, b, kind) => {
-    const key = [a, b].sort().join();
-    if (seen.has(key) || linked(a, b) || !nodes.has(a) || !nodes.has(b)) return;
-    seen.add(key); vines.push({ a, b, kind });
+  // 4. Veze za crtanje: parovi, i porodice u kojima svako dete dobija istu liniju od svojih roditelja.
+  const pairs = new Map();
+  const pair = (a, b) => pairs.set([a.id, b.id].sort().join(), [a.id, b.id]);
+  couples.forEach(([a, b]) => pair(a, b));
+  for (const f of families.values()) if (f.parents.length > 1) pair(f.parents[0], f.parents[1]);
+  return {
+    nodes, root, pairs: [...pairs.values()],
+    families: [...families.values()].map(f => ({ parents: f.parents.map(n => n.id), kids: f.kids.map(n => n.id) })),
   };
-  for (const p of people) {
-    p.partners.forEach(x => vine(p.id, x, 'S'));
-    p.parents.forEach(x => vine(p.id, x, 'P'));
-  }
-  return { nodes, root, vines };
 }
 
 // Najmanje pomeranje koje čuva redosled i razmak GAP (izotona regresija).

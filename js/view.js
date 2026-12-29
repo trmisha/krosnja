@@ -263,10 +263,11 @@ export class TreeView {
       }
     };
     foliage(0, 6, 120, 300, 'b');
-    for (const n of nodes) if (n.parent) this.paintBranch(c, n);
+    const links = this.links();
+    for (const l of links) this.paintBranch(c, l);
     foliage(1, 5, 125, 210, 'm');
     foliage(2, 4, 135, 170, 'f');
-    for (const v of this.lay.vines) this.paintVine(c, v);
+    for (const l of links) this.paintLine(c, l);
   }
 
   // Bleda pozadinska krošnja nema kraja: svako polje mreže se računa iz svojih koordinata.
@@ -309,16 +310,29 @@ export class TreeView {
     }
   }
 
-  curve(n) {
-    const p = this.pos.get(n.id), q = this.pos.get(n.parent.id);
-    const dx = p.x - q.x, dy = p.y - q.y, bend = (rng(n.id)() - .5) * 46;
-    // Partneri su u istoj liniji, pa ih spaja blago povijena grana.
-    if (Math.abs(dy) < 60) return [q, { x: q.x + dx * .3, y: q.y + 34 }, { x: p.x - dx * .3, y: p.y + 34 }, p];
-    return [q, { x: q.x + bend, y: q.y + dy * .55 }, { x: p.x - bend, y: p.y - dy * .55 }, p];
+  // Sve veze, svaka kao kriva sa debljinom. Grana ispod lišća i linija iznad njega dele istu putanju.
+  links() {
+    const at = id => this.pos.get(id), size = id => this.lay.nodes.get(id).size, out = [];
+    const lift = (a, b) => Math.min(90, 26 + Math.abs(b.x - a.x) * .08);
+    for (const [i, j] of this.lay.pairs) {
+      const a = at(i), b = at(j), dx = b.x - a.x, up = lift(a, b), w = this.thick({ size: Math.min(size(i), size(j)) });
+      out.push({ pts: [a, { x: a.x + dx * .3, y: a.y - up }, { x: b.x - dx * .3, y: b.y - up }, b], w1: w, w2: w, pair: true });
+    }
+    for (const f of this.lay.families) {
+      const [a, b] = f.parents.map(at);
+      // Polazna tačka je sredina luka koji spaja roditelje, ili sam roditelj ako je jedan.
+      const q = b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - lift(a, b) * .75 } : a;
+      for (const id of f.kids) {
+        const p = at(id), dy = p.y - q.y;
+        const w = this.thick({ size: Math.min(size(id), Math.max(...f.parents.map(size))) });
+        out.push({ pts: [q, { x: q.x, y: q.y + dy * .6 }, { x: p.x, y: p.y - dy * .45 }, p], w1: w, w2: w });
+      }
+    }
+    return out;
   }
 
-  paintBranch(c, n) {
-    const [a, b, d, e] = this.curve(n), w1 = this.thick(n) + 4, w2 = this.thick(n) * .7, N = 14;
+  paintBranch(c, { pts: [a, b, d, e], w1, w2 }) {
+    const N = 14;
     const L = [], R = [];
     for (let i = 0; i <= N; i++) {
       const t = i / N, u = 1 - t;
@@ -338,15 +352,10 @@ export class TreeView {
     c.stroke();
   }
 
-  paintVine(c, v) {
-    const a = this.pos.get(v.a), b = this.pos.get(v.b);
-    const dy = b.y - a.y, flat = v.kind === 'S' || Math.abs(dy) < 60;
-    const lift = Math.min(90, 26 + Math.abs(b.x - a.x) * .08);
-    for (const [col, w] of [['rgba(30,45,20,.45)', 5], [v.kind === 'S' ? '#f6d9a8' : '#dcebc0', 2.4]]) {
-      c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(a.x, a.y); 
-      if (flat) c.bezierCurveTo(a.x + (b.x - a.x) * .3, a.y - lift, b.x - (b.x - a.x) * .3, b.y - lift, b.x, b.y);
-      else c.bezierCurveTo(a.x, a.y + dy * .5, b.x, b.y - dy * .5, b.x, b.y);
-      c.stroke();
+  paintLine(c, { pts: [a, b, d, e], pair }) {
+    for (const [col, w] of [['rgba(30,45,20,.5)', 5.5], [pair ? '#f6d9a8' : '#eaf5d3', 2.8]]) {
+      c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(a.x, a.y);
+      c.bezierCurveTo(b.x, b.y, d.x, d.y, e.x, e.y); c.stroke();
     }
   }
 }
