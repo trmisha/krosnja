@@ -230,7 +230,7 @@ export class TreeView {
   paint() {
     const { ctx: c, cam, w, h: H, dpr } = this, o = this.centre();
     this.layer.style.transform = `translate(${o.x - cam.x * cam.k}px,${o.y - cam.y * cam.k}px) scale(${cam.k})`;
-    this.layer.style.setProperty('--label', Math.max(1, Math.min(2.1, .72 / cam.k)));
+    this.layer.style.setProperty('--label', Math.max(1, Math.min(1.95, .72 / cam.k)));
     this.layer.classList.toggle('far', cam.k < .5);
     this.layer.classList.toggle('tiny', cam.k < .2);
 
@@ -311,14 +311,10 @@ export class TreeView {
 
   curve(n) {
     const p = this.pos.get(n.id), q = this.pos.get(n.parent.id);
-    const up = n.parent.parent && this.pos.get(n.parent.parent.id);
-    let dx = p.x - q.x, dy = p.y - q.y; const d = Math.hypot(dx, dy) || 1;
-    // Grana kreće u smeru iz kog je njen roditelj izrastao, pa se tek onda savija.
-    let ix = up ? q.x - up.x : dx * .4, iy = up ? q.y - up.y : -d; const il = Math.hypot(ix, iy) || 1;
-    ix = ix / il * .5 + dx / d * .5; iy = iy / il * .5 + dy / d * .5;
-    const bend = (rng(n.id)() - .5) * .3 * d;
-    return [q, { x: q.x + ix * d * .45, y: q.y + iy * d * .45 },
-      { x: p.x - dx * .35 - dy / d * bend, y: p.y - dy * .35 + dx / d * bend }, p];
+    const dx = p.x - q.x, dy = p.y - q.y, bend = (rng(n.id)() - .5) * 46;
+    // Partneri su u istoj liniji, pa ih spaja blago povijena grana.
+    if (Math.abs(dy) < 60) return [q, { x: q.x + dx * .3, y: q.y + 34 }, { x: p.x - dx * .3, y: p.y + 34 }, p];
+    return [q, { x: q.x + bend, y: q.y + dy * .55 }, { x: p.x - bend, y: p.y - dy * .55 }, p];
   }
 
   paintBranch(c, n) {
@@ -344,10 +340,13 @@ export class TreeView {
 
   paintVine(c, v) {
     const a = this.pos.get(v.a), b = this.pos.get(v.b);
-    const dx = b.x - a.x, dy = b.y - a.y, s = v.kind === 'S' ? .14 : -.1;
-    const mx = (a.x + b.x) / 2 - dy * s, my = (a.y + b.y) / 2 + dx * s;
+    const dy = b.y - a.y, flat = v.kind === 'S' || Math.abs(dy) < 60;
+    const lift = Math.min(90, 26 + Math.abs(b.x - a.x) * .08);
     for (const [col, w] of [['rgba(30,45,20,.45)', 5], [v.kind === 'S' ? '#f6d9a8' : '#dcebc0', 2.4]]) {
-      c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(a.x, a.y); c.quadraticCurveTo(mx, my, b.x, b.y); c.stroke();
+      c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(a.x, a.y); 
+      if (flat) c.bezierCurveTo(a.x + (b.x - a.x) * .3, a.y - lift, b.x - (b.x - a.x) * .3, b.y - lift, b.x, b.y);
+      else c.bezierCurveTo(a.x, a.y + dy * .5, b.x, b.y - dy * .5, b.x, b.y);
+      c.stroke();
     }
   }
 }

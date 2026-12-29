@@ -12,7 +12,7 @@ GitHub: Settings → Pages → Deploy from a branch → `main`, `/ (root)`.
 
 - `js/store.js`: čuvanje podataka (za sada IndexedDB u pregledaču)
 - `js/kin.js`: veze i nazivi srodstva
-- `js/layout.js`: raspored krošnje
+- `js/layout.js`: raspored krošnje po generacijama
 - `js/view.js`: crtanje, pomeranje i zum
 - `js/app.js`: panel, forme, uspomene
 

@@ -1,105 +1,69 @@
-// Raspored krošnje: ti si na vrhu stabla, a porodica se širi lepezasto oko tebe.
-import { index, childrenOf } from './kin.js';
+// Raspored krošnje po generacijama: svaka generacija je u svojoj liniji.
+// Roditelji su iznad dece, braća i sestre u istoj liniji, očeva strana levo, majčina desno.
+import { index, childrenOf, neighbours } from './kin.js';
 
-export const GAP = 235;      // dužina grane
-const MIN = 196;             // najmanji razmak između dve osobe
-const D = Math.PI / 180;
+export const ROW = 240;      // razmak između generacija
+export const GAP = 186;      // razmak između dve osobe u istoj liniji
+
+const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
 
 export function layout(people, meId) {
   const byId = index(people);
   const nodes = new Map();
-  const root = { id: meId, kids: [], depth: 0, parent: null, step: '' };
+  const root = { id: meId, kids: [], parent: null, step: '', gen: 0, x: 0 };
   nodes.set(meId, root);
 
-  // 1. Razapinjuće stablo, u širinu od tebe. Braća i sestre se dele između dva roditelja.
+  // 1. Generacija svake osobe i grana kojom je povezana, u širinu od tebe.
   const queue = [root];
-  while (queue.length) {
-    const n = queue.shift();
-    const p = byId.get(n.id);
-    const parents = [...p.parents].sort((a, b) => order(byId.get(a)) - order(byId.get(b)));
-    const add = (id, step) => {
-      if (nodes.has(id)) return;
-      const k = { id, kids: [], depth: n.depth + 1, parent: n, step };
-      nodes.set(id, k); n.kids.push(k); queue.push(k);
-    };
-    const kids = childrenOf(people, n.id);
-    if (n === root) {
-      p.partners.forEach(x => add(x, 'S'));
-      parents.forEach(x => add(x, 'P'));
-      kids.forEach(c => add(c.id, 'C'));
-    } else {
-      const mine = kids.filter(c => {
-        if (nodes.has(c.id)) return false;
-        const other = c.parents.find(x => x !== n.id && nodes.get(x)?.depth === n.depth);
-        if (!other) return true;
-        const shared = childrenOf(people, other).filter(s => s.parents.includes(n.id) && s.id !== meId);
-        return shared.indexOf(c) % 2 === (c.parents.indexOf(n.id) % 2);
-      });
-      const half = Math.ceil(mine.length / 2);
-      mine.slice(0, half).forEach(c => add(c.id, 'C'));
-      parents.forEach(x => add(x, 'P'));
-      mine.slice(half).forEach(c => add(c.id, 'C'));
-      p.partners.forEach(x => add(x, 'S'));
+  for (const n of queue) for (const { id, step } of neighbours(people, byId, n.id)) {
+    if (nodes.has(id)) continue;
+    const k = { id, kids: [], parent: n, step, gen: n.gen + { P: 1, C: -1, S: 0 }[step], x: 0 };
+    nodes.set(id, k); n.kids.push(k); queue.push(k);
+  }
+  for (const n of [...queue].reverse()) n.size = 1 + n.kids.reduce((s, k) => s + k.size, 0);
+
+  // 2. Redosled sleva nadesno unutar svake linije.
+  const rows = new Map();
+  const placed = new Set();
+  for (const p of sequence(people, byId, meId)) {
+    const n = nodes.get(p);
+    if (!n || placed.has(p)) continue;
+    placed.add(p);
+    if (!rows.has(n.gen)) rows.set(n.gen, []);
+    n.x = rows.get(n.gen).length * GAP;
+    rows.get(n.gen).push(n);
+  }
+  for (const row of rows.values()) { const m = mean(row.map(n => n.x)); row.forEach(n => { n.x -= m; }); }
+
+  // 3. Porodice (isti roditelji, zajednička deca) se privlače, a redosled i razmak ostaju.
+  const families = new Map();
+  for (const p of people) {
+    const ps = p.parents.filter(x => nodes.has(x));
+    if (!ps.length || !nodes.has(p.id)) continue;
+    const key = [...ps].sort().join();
+    if (!families.has(key)) families.set(key, { parents: ps.map(x => nodes.get(x)), kids: [] });
+    families.get(key).kids.push(nodes.get(p.id));
+  }
+  const couples = people.flatMap(p => p.partners.filter(x => x > p.id && nodes.has(x) && nodes.has(p.id)).map(x => [nodes.get(p.id), nodes.get(x)]));
+  const all = [...nodes.values()];
+  for (let it = 0; it < 400; it++) {
+    all.forEach(n => { n.pull = 0; n.w = 0; });
+    const pull = (n, d, w) => { n.pull += d * w; n.w += w; };
+    for (const f of families.values()) {
+      const d = mean(f.parents.map(n => n.x)) - mean(f.kids.map(n => n.x));
+      f.kids.forEach(n => pull(n, d / 2, 1));
+      f.parents.forEach(n => pull(n, -d / 2, 1));
     }
+    for (const [a, b] of couples) {
+      const d = b.x - a.x, extra = d - Math.sign(d || 1) * GAP;
+      pull(a, extra / 2, 1); pull(b, -extra / 2, 1);
+    }
+    all.forEach(n => { if (n.w) n.x += n.pull / n.w; });
+    rows.forEach(spread);
   }
 
-  // 2. Početni ugao, srazmeran broju ljudi na grani. Dole ostaje prostor za stablo.
-  const weigh = n => (n.leaves = n.kids.length ? Math.max(1, n.kids.reduce((s, k) => s + weigh(k), 0)) : 1)
-    && (n.size = 1 + n.kids.reduce((s, k) => s + k.size, 0), n.leaves);
-  weigh(root);
-  root.x = root.y = 0;
-  const place = (n, a, b) => {
-    const mid = (a + b) / 2;
-    const span = n === root ? b - a : Math.min(b - a, 150 * D);
-    let t = mid - span / 2;
-    for (const k of n.kids) {
-      const s = span * k.leaves / n.leaves;
-      const ang = t + s / 2;
-      k.x = -Math.sin(ang) * GAP * k.depth;
-      k.y = Math.cos(ang) * GAP * k.depth;
-      place(k, t, t + s);
-      t += s;
-    }
-  };
-  place(root, 48 * D, 312 * D);
-
-  // 3. Opuštanje: grane vuku, osobe se odguruju, stablo ostaje slobodno.
-  const list = [...nodes.values()];
-  const push = (range, strength) => {
-    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-      const a = list[i], b = list[j];
-      let dx = b.x - a.x, dy = b.y - a.y;
-      if (Math.abs(dx) > range || Math.abs(dy) > range) continue;
-      let d = Math.hypot(dx, dy);
-      if (d >= range) continue;
-      if (d < 1) { dx = 1; dy = (i % 2) - .5; d = 1; }
-      const f = (range - d) / d * strength;
-      const wa = a === root ? 0 : b === root ? 1 : .5;
-      a.x -= dx * f * wa; a.y -= dy * f * wa;
-      b.x += dx * f * (1 - wa); b.y += dy * f * (1 - wa);
-    }
-  };
-  const clearTrunk = () => list.forEach(n => {
-    if (n === root || n.y < -60) return;
-    const need = 150 + Math.max(0, n.y) * .3;
-    if (Math.abs(n.x) < need) n.x += (Math.sign(n.x || -1) * need - n.x) * .5;
-  });
-  const steps = list.length > 250 ? 120 : 260;
-  for (let it = 0; it < steps; it++) {
-    const cool = 1 - it / steps;
-    for (const n of list) {
-      if (!n.parent) continue;
-      const p = n.parent, dx = n.x - p.x, dy = n.y - p.y, d = Math.hypot(dx, dy) || 1;
-      const f = (d - GAP) / d * .12;
-      const w = p === root ? 0 : .35;
-      n.x -= dx * f * (1 - w); n.y -= dy * f * (1 - w);
-      p.x += dx * f * w; p.y += dy * f * w;
-    }
-    push(GAP * 1.7, .035 * cool);
-    push(MIN, .5);
-    clearTrunk();
-  }
-  for (let it = 0; it < 80; it++) { push(MIN, .5); clearTrunk(); }
+  const shift = root.x;
+  all.forEach(n => { n.x -= shift; n.y = -n.gen * ROW; });
 
   // 4. Veze koje nisu grane crtaju se kao tanke vitice.
   const vines = [];
@@ -117,4 +81,76 @@ export function layout(people, meId) {
   return { nodes, root, vines };
 }
 
-const order = p => (p?.gender === 'm' ? 0 : p?.gender === 'f' ? 2 : 1);
+// Najmanje pomeranje koje čuva redosled i razmak GAP (izotona regresija).
+function spread(row) {
+  const blocks = [];
+  row.forEach((n, i) => {
+    let b = { sum: n.x - i * GAP, count: 1 };
+    while (blocks.length && blocks.at(-1).sum / blocks.at(-1).count > b.sum / b.count) {
+      const a = blocks.pop(); b = { sum: a.sum + b.sum, count: a.count + b.count };
+    }
+    blocks.push(b);
+  });
+  let i = 0;
+  for (const b of blocks) for (let k = 0; k < b.count; k++, i++) row[i].x = b.sum / b.count + i * GAP;
+}
+
+const rank = p => (p.gender === 'm' ? 0 : p.gender === 'f' ? 2 : 1);
+const born = p => parseInt(p.birth, 10) || Infinity;
+
+function sequence(people, byId, meId) {
+  const seen = new Set(), left = [], right = [];
+  const take = id => (seen.has(id) ? [] : (seen.add(id), [id]));
+  const parentsOf = id => [...byId.get(id).parents].sort((a, b) => rank(byId.get(a)) - rank(byId.get(b)));
+  const byAge = ids => ids.map(id => byId.get(id)).sort((a, b) => (born(a) === born(b) ? 0 : born(a) - born(b))).map(p => p.id);
+  const kidsOf = id => byAge(childrenOf(people, id).map(c => c.id)).filter(c => !seen.has(c));
+
+  // Osoba, njeni partneri i svi potomci. Partnerova rodbina ide na spoljnu ivicu krošnje.
+  const down = (id, dir) => {
+    if (seen.has(id)) return [];
+    const self = take(id), partners = byId.get(id).partners.filter(x => !seen.has(x));
+    partners.forEach(x => { seen.add(x); (dir < 0 ? left : right).push([x, dir]); });
+    const kids = [id, ...partners].flatMap(kidsOf).flatMap(c => down(c, dir));
+    return dir < 0 ? [...partners, ...self, ...kids] : [...self, ...partners, ...kids];
+  };
+  // Preci osobe i njihova rodbina, bez same osobe.
+  const above = (id, dir, middle) => {
+    const ps = parentsOf(id);
+    const f = ps.length > 1 || dir < 0 ? ps[0] : undefined;
+    const m = ps.length > 1 ? ps[1] : dir < 0 ? undefined : ps[0];
+    [f, m].forEach(x => x && seen.add(x));
+    const l = f ? side(f, -1) : [], r = m ? side(m, 1) : [];
+    return [...l, ...middle(ps), ...r];
+  };
+  // Predak: rodbina ide ka spolja, a on ostaje uz svog partnera.
+  const side = (id, dir) => {
+    const extra = byId.get(id).partners.filter(x => !seen.has(x));
+    extra.forEach(x => { seen.add(x); (dir < 0 ? left : right).push([x, dir]); });
+    const kin = above(id, dir, ps => ps.flatMap(kidsOf).flatMap(c => down(c, dir)));
+    const half = [];
+    later.push(() => half.push(...[id, ...extra].flatMap(kidsOf).flatMap(c => down(c, dir))));
+    return dir < 0 ? [...kin, ...extra, half, id] : [id, half, ...extra, ...kin];
+  };
+  const later = [];
+
+  seen.add(meId);
+  const core = above(meId, -1, ps => {
+    // Stariji su levo od tebe, mlađi desno. Tvoj partner je odmah do tebe.
+    const sibs = byAge([...new Set(ps.flatMap(kidsOf))]);
+    const mine = born(byId.get(meId)), older = sibs.filter(s => born(byId.get(s)) < mine && mine !== Infinity);
+    const l = older.flatMap(s => down(s, -1));
+    seen.delete(meId);
+    const me = down(meId, 1);
+    return [...l, ...me, ...sibs.flatMap(s => down(s, 1))];
+  });
+  later.forEach(f => f());
+  // Tazbina i ostali preko partnera, dokle god ih ima.
+  const outer = { l: [], r: [] };
+  while (left.length || right.length) {
+    const [id, dir] = (left.length ? left : right).shift();
+    const kin = above(id, dir, ps => ps.flatMap(kidsOf).flatMap(c => down(c, dir)));
+    later.splice(0).forEach(f => f());
+    dir < 0 ? outer.l.unshift(...kin) : outer.r.push(...kin);
+  }
+  return [...outer.l, ...core, ...outer.r, ...people.map(p => p.id)].flat(Infinity);
+}
