@@ -97,6 +97,7 @@ audio{width:100%;margin-top:8px;display:block}
 
 @media(max-width:760px){
   #panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:56dvh;border-radius:18px 18px 0 0;padding-bottom:max(22px,env(safe-area-inset-bottom))}
+  #legend{display:flex;gap:14px;padding:6px 12px;font-size:14px}#legend li::before{margin-right:5px}
   .has-panel #zoom,.has-panel #legend{display:none}
   #top{right:16px;flex-wrap:wrap}
   #family{font-size:21px;flex:none;max-width:100%}
