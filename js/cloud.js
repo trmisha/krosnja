@@ -42,56 +42,97 @@ export async function loadTree() {
 }
 
 // Šalju se samo osobe koje su se promenile.
-async function push(tree, stories = null) {
+async function push(tree, pages = null) {
   const id = last?.id ?? crypto.randomUUID(), before = last?.people ?? new Map();
   const rows = tree.people.map(row), now = new Set(tree.people.map(p => p.id));
   const version = ok(await sb.rpc('save_tree', {
     p_tree: id, p_name: tree.name, p_me: tree.meId, p_version: last?.version ?? 0,
     p_people: rows.filter(r => before.get(r.id) !== JSON.stringify(r)),
-    p_delete: [...before.keys()].filter(x => !now.has(x)), p_stories: stories,
+    p_delete: [...before.keys()].filter(x => !now.has(x)), p_stories: pages,
   }));
   remember(id, version, tree.people);
 }
 export const saveTree = tree => push(tree);
 
-const toRow = s => ({ id: s.id, person_id: s.personId, question: s.question, body: s.text, audio_path: s.audioPath ?? null, created: s.created });
+// Strana albuma: slika (photo), tekst i sećanje (memory, audio ili video).
+const KINDS = { photo: 'photoPath', memory: 'memoryPath' };
 
-export async function loadStories() {
-  const rows = await all(() => sb.from('stories').select('id,person_id,question,body,audio_path,created').order('created').order('id'));
-  return rows.map(r => ({ id: r.id, personId: r.person_id, question: r.question, text: r.body, audioPath: r.audio_path, created: r.created }));
+function toRow(p, prev) {
+  const r = { person_id: p.personId, question: p.question, body: p.text, audio_path: p.memoryPath ?? null, created: p.created };
+  // Nove kolone se šalju samo kad trebaju, pa zvuk i tekst rade i pre nadogradnje baze.
+  if (p.photoPath || prev?.photoPath) r.photo_path = p.photoPath ?? null;
+  if (p.memoryType === 'video' || prev?.memoryType === 'video') r.media_type = p.memoryType;
+  return r;
+}
+
+export async function loadPages() {
+  const rows = await all(() => sb.from('stories').select('*').order('created').order('id'));
+  return rows.map(r => ({
+    id: r.id, personId: r.person_id, question: r.question, text: r.body, created: r.created,
+    photoPath: r.photo_path ?? null, memoryPath: r.audio_path, memoryType: r.audio_path ? r.media_type ?? 'audio' : null,
+  }));
 }
 
 const bucket = () => sb.storage.from('audio');
-// Snimak bez uspomene je samo višak u prostoru, pa neuspelo brisanje ne prekida rad.
+// Fajl bez strane je samo višak u prostoru, pa neuspelo brisanje ne prekida rad.
 const drop = async paths => { if (paths.length) { const { error } = await bucket().remove(paths); if (error) console.warn(error); } };
+const pathsOf = p => Object.values(KINDS).map(k => p[k]).filter(Boolean);
 
-async function upload(s) {
-  const { audio, ...rest } = s;
-  if (!audio) return { ...rest, audioPath: null };
-  const path = `${uid}/${s.id}`;
-  ok(await bucket().upload(path, audio, { contentType: audio.type || 'audio/webm', upsert: false }));
-  return { ...rest, audioPath: path };
+// Šalje nove fajlove i vraća stranu sa putanjama umesto sadržaja. `sent` pamti šta je poslato.
+async function upload(p, sent) {
+  const out = { ...p };
+  for (const [kind, key] of Object.entries(KINDS)) {
+    if (p[kind]) {
+      const path = `${uid}/${crypto.randomUUID()}`;
+      ok(await bucket().upload(path, p[kind], { contentType: p[kind].type || 'application/octet-stream', upsert: false }));
+      sent.push(path); out[key] = path;
+    }
+    delete out[kind];
+  }
+  return out;
 }
 
-export async function saveStory(s) {
-  const saved = await upload({ ...s, id: crypto.randomUUID() });
-  try { ok(await sb.from('stories').insert({ tree_id: last.id, ...toRow(saved) })); }
-  catch (e) { if (saved.audioPath) await drop([saved.audioPath]); throw e; }
-  return saved;
-}
-export async function deleteStory(s) {
-  ok(await sb.from('stories').delete().eq('tree_id', last.id).eq('id', s.id));
-  if (s.audioPath) await drop([s.audioPath]);
-}
-export const audioBlob = async s => s.audio ?? ok(await bucket().download(s.audioPath));
-export const audioUrl = async s => ok(await bucket().createSignedUrl(s.audioPath, 3600)).signedUrl;
-
-// Snimci se šalju prvi, pa se cela krošnja menja u jednoj transakciji. Ako nešto zapne, staro ostaje.
-export async function replaceAll(tree, stories) {
-  const old = last ? (await loadStories()).map(s => s.audioPath).filter(Boolean) : [], fresh = [];
+export async function savePage(p, prev) {
+  const sent = [];
   try {
-    for (const s of stories) fresh.push(await upload({ ...s, id: crypto.randomUUID() }));
-    await push(tree, fresh.map(toRow));
-  } catch (e) { await drop(fresh.map(s => s.audioPath).filter(Boolean)); throw e; }
+    const saved = await upload(p, sent);
+    if (prev) {
+      const rows = ok(await sb.from('stories').update(toRow(saved, prev)).eq('tree_id', last.id).eq('id', p.id).select('id'));
+      if (!rows.length) throw new Error('page_gone');
+      await drop(pathsOf(prev).filter(x => !pathsOf(saved).includes(x)));
+    } else ok(await sb.from('stories').insert({ tree_id: last.id, id: p.id, ...toRow(saved) }));
+    return saved;
+  } catch (e) {
+    await drop(sent);
+    // PGRST204: tabela još nema kolone za album.
+    throw e.cause?.code === 'PGRST204' ? new Error('needs_upgrade') : e;
+  }
+}
+export async function deletePage(p) {
+  ok(await sb.from('stories').delete().eq('tree_id', last.id).eq('id', p.id));
+  await drop(pathsOf(p));
+}
+export const blobOf = async (p, kind) => p[kind] ?? ok(await bucket().download(p[KINDS[kind]]));
+
+const signed = new Map();
+export async function urlOf(p, kind) {
+  const path = p[KINDS[kind]], hit = signed.get(path);
+  if (hit && hit.until > Date.now()) return hit.url;
+  const url = ok(await bucket().createSignedUrl(path, 7200)).signedUrl;
+  signed.set(path, { url, until: Date.now() + 5400e3 });
+  return url;
+}
+
+// Fajlovi se šalju prvi, pa se cela krošnja menja u jednoj transakciji. Ako nešto zapne, staro ostaje.
+export async function replaceAll(tree, pages) {
+  if (pages.some(p => p.photo || p.memoryType === 'video')) {
+    const { error } = await sb.from('stories').select('photo_path').limit(1);
+    if (error) throw error.code === '42703' ? new Error('needs_upgrade') : new Error(error.message);
+  }
+  const old = last ? (await loadPages()).flatMap(pathsOf) : [], sent = [], rows = [];
+  try {
+    for (const p of pages) rows.push({ id: p.id, ...toRow(await upload(p, sent)) });
+    await push(tree, rows);
+  } catch (e) { await drop(sent); throw e; }
   await drop(old);
 }

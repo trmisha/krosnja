@@ -1,3 +1,12 @@
+// Ideje za naslov strane i za ono o čemu osoba može da priča.
+export const ABOUT_PHOTO = [
+  'Ko je sve na ovoj slici?',
+  'Gde je ovo bilo i kojim povodom?',
+  'Šta se desilo neposredno pre nego što je slika nastala?',
+  'Šta se na slici ne vidi, a važno je?',
+  'Ko je slikao?',
+  'Šta osećaš kad danas pogledaš ovu sliku?',
+];
 export const FOR_LIVING = [
   'Kako je mirisala kuća u kojoj si odrastao ili odrasla?',
   'Ko te je u detinjstvu najviše razumeo?',

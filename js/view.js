@@ -66,7 +66,7 @@ export class TreeView {
     this.draw();
   }
 
-  setData(tree, { kin, side, storyCount }) {
+  setData(tree, { kin, side, pageCount }) {
     this.tree = tree; this.side = side;
     this.lay = layout(tree.people, tree.meId);
     const from = new Map();
@@ -83,13 +83,13 @@ export class TreeView {
         el = h('button', { class: 'person', type: 'button', onclick: () => !this.dragged && this.onSelect(p.id) });
         this.els.set(p.id, el); this.layer.append(el);
       }
-      const n = storyCount(p.id);
+      const n = pageCount(p.id);
       el.dataset.side = side(p.id);
       el.classList.toggle('me', p.id === tree.meId);
       el.classList.toggle('unnamed', !p.first && !p.last);
       el.replaceChildren(
         h('span', { class: 'face' }, p.photo ? h('img', { src: p.photo, alt: '' }) : initials(p),
-          n ? h('span', { class: 'count', title: 'Broj uspomena' }, String(n)) : null),
+          n ? h('span', { class: 'count', title: 'Broj strana u albumu' }, String(n)) : null),
         h('span', { class: 'tag' },
           h('strong', {}, p.first || p.last ? fullName(p) : 'Dodaj ime'),
           h('small', {}, [kin(p.id), years(p)].filter(Boolean).join(', '))));

@@ -29,14 +29,16 @@ async function run(stores, mode, fn) {
 
 export const loadTree = () => run(['kv'], 'readonly', t => t.objectStore('kv').get('tree'));
 export const saveTree = tree => run(['kv'], 'readwrite', t => t.objectStore('kv').put(tree, 'tree'));
-export const loadStories = () => run(['stories'], 'readonly', t => t.objectStore('stories').getAll());
-export const saveStory = async s => { await run(['stories'], 'readwrite', t => t.objectStore('stories').put(s)); return s; };
-export const deleteStory = s => run(['stories'], 'readwrite', t => t.objectStore('stories').delete(s.id));
-export const audioBlob = async s => s.audio;
-export const audioUrl = async s => URL.createObjectURL(s.audio);
-export const replaceAll = (tree, stories) => run(['kv', 'stories'], 'readwrite', t => {
+// Uspomene snimljene pre albuma imale su samo polje `audio`.
+const page = ({ audio, ...s }) => ({ photo: null, memory: audio ?? null, memoryType: audio ? 'audio' : null, ...s });
+export const loadPages = async () => (await run(['stories'], 'readonly', t => t.objectStore('stories').getAll())).map(page);
+export const savePage = async p => { await run(['stories'], 'readwrite', t => t.objectStore('stories').put(p)); return p; };
+export const deletePage = p => run(['stories'], 'readwrite', t => t.objectStore('stories').delete(p.id));
+export const blobOf = async (p, kind) => p[kind];
+export const urlOf = async (p, kind) => URL.createObjectURL(p[kind]);
+export const replaceAll = (tree, pages) => run(['kv', 'stories'], 'readwrite', t => {
   t.objectStore('kv').put(tree, 'tree');
   const os = t.objectStore('stories');
   os.clear();
-  stories.forEach(s => os.put(s));
+  pages.forEach(p => os.put(p));
 });

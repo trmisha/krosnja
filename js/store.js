@@ -6,28 +6,33 @@ import * as cloud from './cloud.js';
 export const online = cloud.configured;
 const db = online ? cloud : local;
 
-export const { loadTree, saveTree, loadStories, saveStory, deleteStory, audioUrl } = db;
+export const { loadTree, saveTree, loadPages, savePage, deletePage, urlOf } = db;
 
 // Krošnja napravljena u ovom pregledaču pre prijave. Lokalna kopija ostaje netaknuta.
 export const localTree = () => local.loadTree().catch(() => undefined);
 export async function moveLocalToAccount() {
-  await cloud.replaceAll(await local.loadTree(), await local.loadStories());
+  await cloud.replaceAll(await local.loadTree(), (await local.loadPages()).map(p => ({ ...p, id: crypto.randomUUID() })));
 }
 
-const toDataUrl = blob => new Promise((ok, no) => {
-  const r = new FileReader();
-  r.onload = () => ok(r.result);
-  r.onerror = () => no(r.error);
-  r.readAsDataURL(blob);
-});
+// Kopija: oznaka, dužina opisa, opis (JSON), pa redom sve slike i snimci.
+// Tako i albumi sa mnogo videa staju u jedan fajl bez učitavanja svega u memoriju.
+const MAGIC = 'KROSNJA2';
+const KINDS = ['photo', 'memory'];
 
 export async function exportAll() {
-  const tree = await db.loadTree();
-  const stories = await Promise.all((await db.loadStories()).map(async s => (
-    { id: s.id, personId: s.personId, question: s.question, text: s.text, created: s.created,
-      audio: s.audio || s.audioPath ? await toDataUrl(await db.audioBlob(s)) : null }
-  )));
-  return new Blob([JSON.stringify({ app: 'krosnja', version: 1, tree, stories })], { type: 'application/json' });
+  const tree = await db.loadTree(), files = [], pages = [];
+  let offset = 0;
+  for (const p of await db.loadPages()) {
+    const out = { personId: p.personId, question: p.question, text: p.text, created: p.created, memoryType: p.memoryType };
+    for (const kind of KINDS) {
+      if (!p[kind] && !p[`${kind}Path`]) continue;
+      const b = await db.blobOf(p, kind);
+      out[kind] = { offset, size: b.size, type: b.type }; offset += b.size; files.push(b);
+    }
+    pages.push(out);
+  }
+  const head = new TextEncoder().encode(JSON.stringify({ app: 'krosnja', version: 2, tree, pages }));
+  return new Blob([MAGIC, String(head.length).padStart(12, '0'), head, ...files], { type: 'application/octet-stream' });
 }
 
 function dataUrlToBlob(url) {
@@ -41,8 +46,11 @@ const str = v => (typeof v === 'string' ? v : '');
 
 // Fajl se proverava u celosti pre nego što bilo šta zameni postojeće podatke.
 export async function importAll(file) {
-  const d = JSON.parse(await file.text());
-  if (d?.app !== 'krosnja' || d.version !== 1 || !Array.isArray(d.tree?.people)) throw new Error('format');
+  const v2 = await file.slice(0, 8).text() === MAGIC;
+  const start = v2 ? 20 + Number(await file.slice(8, 20).text()) : 0;
+  if (Number.isNaN(start)) throw new Error('format');
+  const d = JSON.parse(await (v2 ? file.slice(20, start) : file).text());
+  if (d?.app !== 'krosnja' || d.version !== (v2 ? 2 : 1) || !Array.isArray(d.tree?.people)) throw new Error('format');
   const ids = new Set(d.tree.people.map(p => p.id));
   if (!ids.has(d.tree.meId)) throw new Error('format');
   const refs = a => (Array.isArray(a) ? a.filter(x => ids.has(x)) : []);
@@ -52,10 +60,19 @@ export async function importAll(file) {
     photo: str(p.photo).startsWith('data:image/') ? p.photo : '',
     parents: refs(p.parents), partners: refs(p.partners),
   }));
-  const stories = (d.stories ?? []).filter(s => ids.has(s.personId)).map(s => ({
-    id: crypto.randomUUID(), personId: s.personId, question: str(s.question), text: str(s.text),
-    created: Number(s.created) || Date.now(), audio: s.audio ? dataUrlToBlob(s.audio) : null,
-  }));
+  const cut = f => {
+    if (!f) return null;
+    if (!(f.offset >= 0 && f.size >= 0 && start + f.offset + f.size <= file.size)) throw new Error('format');
+    return file.slice(start + f.offset, start + f.offset + f.size, str(f.type));
+  };
+  const pages = (d.pages ?? d.stories ?? []).filter(p => ids.has(p.personId)).map(p => {
+    const memory = v2 ? cut(p.memory) : p.audio ? dataUrlToBlob(p.audio) : null;
+    return {
+      id: crypto.randomUUID(), personId: p.personId, question: str(p.question), text: str(p.text),
+      created: Number(p.created) || Date.now(), photo: v2 ? cut(p.photo) : null,
+      memory, memoryType: memory ? (p.memoryType === 'video' ? 'video' : 'audio') : null,
+    };
+  });
   const tree = { name: str(d.tree.name), meId: d.tree.meId, people };
-  await db.replaceAll(tree, stories);
+  await db.replaceAll(tree, pages);
 }

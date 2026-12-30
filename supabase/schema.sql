@@ -1,6 +1,6 @@
 -- Krošnja: baza, pravila pristupa i prostor za snimke.
--- Pokreni ceo fajl jednom: Supabase → SQL Editor → New query → Run.
--- Sme da se pokrene i ponovo, postojeći podaci ostaju.
+-- Pokreni ceo fajl: Supabase → SQL Editor → New query → Run.
+-- Posle svake izmene ovog fajla pokreni ga ponovo ceo. Postojeći podaci ostaju.
 
 create table if not exists public.trees (
   id         uuid primary key,
@@ -32,6 +32,9 @@ create table if not exists public.stories (
   primary key (tree_id, id),
   foreign key (tree_id, person_id) references public.people (tree_id, id) on delete cascade
 );
+-- Album: slika uz stranu i vrsta sećanja ('audio' ili 'video', putanja je u audio_path).
+alter table public.stories add column if not exists photo_path text;
+alter table public.stories add column if not exists media_type text;
 create index if not exists stories_person on public.stories (tree_id, person_id);
 
 -- Pristup: svako vidi i menja samo svoju krošnju.
@@ -83,8 +86,8 @@ begin
   delete from public.people where tree_id = p_tree and id = any (p_delete);
 
   if p_stories is not null then
-    insert into public.stories (tree_id, id, person_id, question, body, audio_path, created)
-      select p_tree, x->>'id', x->>'person_id', x->>'question', x->>'body', x->>'audio_path', (x->>'created')::bigint
+    insert into public.stories (tree_id, id, person_id, question, body, audio_path, photo_path, media_type, created)
+      select p_tree, x->>'id', x->>'person_id', x->>'question', x->>'body', x->>'audio_path', x->>'photo_path', x->>'media_type', (x->>'created')::bigint
       from jsonb_array_elements(p_stories) x;
   end if;
   return v;
@@ -92,7 +95,7 @@ end $$;
 revoke all on function public.save_tree(uuid, text, text, int, jsonb, text[], jsonb) from public, anon;
 grant execute on function public.save_tree(uuid, text, text, int, jsonb, text[], jsonb) to authenticated;
 
--- Snimci: privatan prostor, svako ima folder sa oznakom svog naloga.
+-- Slike i snimci: privatan prostor, svako ima folder sa oznakom svog naloga.
 insert into storage.buckets (id, name, public, file_size_limit)
   values ('audio', 'audio', false, 52428800)
   on conflict (id) do update set public = false;
