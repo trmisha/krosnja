@@ -10,10 +10,13 @@ GitHub: Settings → Pages → Deploy from a branch → `main`, `/ (root)`.
 
 ## Gde je šta
 
-- `js/store.js`: čuvanje podataka (za sada IndexedDB u pregledaču)
+- `js/config.js`: adresa i javni ključ Supabase projekta
+- `js/auth.js`: prijava, registracija i nova lozinka
+- `js/store.js`: čuvanje podataka, kopija i uvoz; bira između `js/cloud.js` (nalog) i `js/local.js` (pregledač)
+- `supabase/schema.sql`: tabele, pravila pristupa i prostor za snimke
 - `js/kin.js`: veze i nazivi srodstva
 - `js/layout.js`: raspored krošnje po generacijama
 - `js/view.js`: crtanje, pomeranje i zum
 - `js/app.js`: panel, forme, uspomene
 
-Podaci o porodici ne nalaze se u ovom repozitorijumu, već samo u pregledaču korisnika.
+Podaci o porodici ne nalaze se u ovom repozitorijumu, već u Supabase bazi, gde svaki nalog vidi samo svoju krošnju. Dok `js/config.js` nije popunjen, čuvaju se samo u pregledaču.

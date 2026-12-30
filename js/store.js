@@ -1,37 +1,18 @@
-// Sve čitanje i pisanje podataka ide kroz ovaj modul.
-// Kada uvedemo nalog i bazu u oblaku, menja se samo ovaj fajl.
+// Sve čitanje i pisanje podataka ide kroz ovaj modul:
+// na nalog (cloud.js) kada je Supabase podešen, inače u pregledač (local.js).
+import * as local from './local.js';
+import * as cloud from './cloud.js';
 
-const DB = 'krosnja';
-let dbp;
+export const online = cloud.configured;
+const db = online ? cloud : local;
 
-function open() {
-  dbp ??= new Promise((ok, no) => {
-    const r = indexedDB.open(DB, 1);
-    r.onupgradeneeded = () => {
-      r.result.createObjectStore('kv');
-      r.result.createObjectStore('stories', { keyPath: 'id' });
-    };
-    r.onsuccess = () => ok(r.result);
-    r.onerror = () => no(r.error);
-  });
-  return dbp;
+export const { loadTree, saveTree, loadStories, saveStory, deleteStory, audioUrl } = db;
+
+// Krošnja napravljena u ovom pregledaču pre prijave. Lokalna kopija ostaje netaknuta.
+export const localTree = () => local.loadTree().catch(() => undefined);
+export async function moveLocalToAccount() {
+  await cloud.replaceAll(await local.loadTree(), await local.loadStories());
 }
-
-async function run(stores, mode, fn) {
-  const db = await open();
-  return new Promise((ok, no) => {
-    const t = db.transaction(stores, mode);
-    const req = fn(t);
-    t.oncomplete = () => ok(req?.result);
-    t.onerror = t.onabort = () => no(t.error);
-  });
-}
-
-export const loadTree = () => run(['kv'], 'readonly', t => t.objectStore('kv').get('tree'));
-export const saveTree = tree => run(['kv'], 'readwrite', t => t.objectStore('kv').put(tree, 'tree'));
-export const loadStories = () => run(['stories'], 'readonly', t => t.objectStore('stories').getAll());
-export const saveStory = s => run(['stories'], 'readwrite', t => t.objectStore('stories').put(s));
-export const deleteStory = id => run(['stories'], 'readwrite', t => t.objectStore('stories').delete(id));
 
 const toDataUrl = blob => new Promise((ok, no) => {
   const r = new FileReader();
@@ -41,9 +22,10 @@ const toDataUrl = blob => new Promise((ok, no) => {
 });
 
 export async function exportAll() {
-  const tree = await loadTree();
-  const stories = await Promise.all((await loadStories()).map(async s => (
-    { ...s, audio: s.audio ? await toDataUrl(s.audio) : null }
+  const tree = await db.loadTree();
+  const stories = await Promise.all((await db.loadStories()).map(async s => (
+    { id: s.id, personId: s.personId, question: s.question, text: s.text, created: s.created,
+      audio: s.audio || s.audioPath ? await toDataUrl(await db.audioBlob(s)) : null }
   )));
   return new Blob([JSON.stringify({ app: 'krosnja', version: 1, tree, stories })], { type: 'application/json' });
 }
@@ -71,14 +53,9 @@ export async function importAll(file) {
     parents: refs(p.parents), partners: refs(p.partners),
   }));
   const stories = (d.stories ?? []).filter(s => ids.has(s.personId)).map(s => ({
-    id: str(s.id), personId: s.personId, question: str(s.question), text: str(s.text),
+    id: crypto.randomUUID(), personId: s.personId, question: str(s.question), text: str(s.text),
     created: Number(s.created) || Date.now(), audio: s.audio ? dataUrlToBlob(s.audio) : null,
   }));
   const tree = { name: str(d.tree.name), meId: d.tree.meId, people };
-  await run(['kv', 'stories'], 'readwrite', t => {
-    t.objectStore('kv').put(tree, 'tree');
-    const os = t.objectStore('stories');
-    os.clear();
-    stories.forEach(s => os.put(s));
-  });
+  await db.replaceAll(tree, stories);
 }

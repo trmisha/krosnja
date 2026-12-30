@@ -1,4 +1,5 @@
 import * as store from './store.js';
+import { signIn, signOut } from './auth.js';
 import { index, childrenOf, siblingsOf, pathsFrom, kinship, sideOf, SIDE } from './kin.js';
 import { TreeView } from './view.js';
 import { h, fullName, years, initials } from './ui.js';
@@ -20,7 +21,8 @@ function toast(text) {
 async function guard(work) {
   try { await work(); return true; } catch (e) {
     console.error(e);
-    toast('Čuvanje nije uspelo. Proveri da li na uređaju ima slobodnog prostora, pa pokušaj ponovo.');
+    toast(store.online ? 'Čuvanje nije uspelo. Proveri internet vezu, pa pokušaj ponovo.'
+      : 'Čuvanje nije uspelo. Proveri da li na uređaju ima slobodnog prostora, pa pokušaj ponovo.');
     return false;
   }
 }
@@ -38,8 +40,14 @@ function refresh() {
 // Izmena se prvo sačuva, pa tek onda prikaže.
 async function commit(change) {
   const next = structuredClone(tree);
-  change(next);
-  if (!await guard(() => store.saveTree(next))) return false;
+  try { change(next); await store.saveTree(next); } catch (e) {
+    if (e.message !== 'tree_conflict') return guard(() => { throw e; });
+    // Neko je na drugom uređaju sačuvao noviju verziju. Forma ostaje otvorena da se unos ne izgubi.
+    if (await guard(async () => { [tree, stories] = await Promise.all([store.loadTree(), store.loadStories()]); })) {
+      refresh(); toast('Krošnja je u međuvremenu izmenjena na drugom uređaju. Učitana je nova verzija, pa sačuvaj ponovo.');
+    }
+    return false;
+  }
   tree = next; refresh();
   return true;
 }
@@ -103,12 +111,16 @@ function openPerson(id, move = true) {
 
 function storyCard(s) {
   let audio = null;
-  if (s.audio) { const u = URL.createObjectURL(s.audio); audioUrls.push(u); audio = h('audio', { controls: true, src: u }); }
+  if (s.audio || s.audioPath) {
+    audio = h('audio', { controls: true, preload: 'metadata' });
+    store.audioUrl(s).then(u => { if (u.startsWith('blob:')) audioUrls.push(u); audio.src = u; })
+      .catch(e => { console.error(e); audio.replaceWith(h('p', { class: 'quiet' }, 'Snimak trenutno ne može da se učita.')); });
+  }
   return h('article', { class: 'story' }, h('h4', {}, s.question), audio, s.text && h('p', {}, s.text),
     h('footer', {}, h('time', {}, new Date(s.created).toLocaleDateString('sr-Latn-RS')),
       h('button', { type: 'button', class: 'link danger', onclick: async () => {
         if (!confirm('Obrisati ovu uspomenu? Ovo ne može da se vrati.')) return;
-        if (!await guard(() => store.deleteStory(s.id))) return;
+        if (!await guard(() => store.deleteStory(s))) return;
         stories = stories.filter(x => x.id !== s.id); refresh(); openPerson(s.personId, false);
       } }, 'Obriši')));
 }
@@ -217,7 +229,7 @@ async function removePerson(id) {
   }
   const own = stories.filter(s => s.personId === id);
   if (!confirm(`Ukloniti osobu ${fullName(p)}${own.length ? ` i njene uspomene (${own.length})` : ''}? Ovo ne može da se vrati.`)) return;
-  if (!await guard(async () => { for (const s of own) await store.deleteStory(s.id); })) return;
+  if (!await guard(async () => { for (const s of own) await store.deleteStory(s); })) return;
   stories = stories.filter(s => s.personId !== id);
   if (await commit(t => { t.people = rest; })) closePanel();
 }
@@ -242,7 +254,9 @@ function newStory(id) {
     finally { btn.disabled = false; }
     if (!btn.isConnected) { stream.getTracks().forEach(t => t.stop()); return; }
     const parts = [], t0 = Date.now();
-    rec = new MediaRecorder(stream);
+    // MP4 se pušta svuda, i na iPhone-u. Gde ga nema, koristi se ono što pregledač nudi.
+    const mp4 = 'audio/mp4;codecs=mp4a.40.2';
+    rec = new MediaRecorder(stream, MediaRecorder.isTypeSupported(mp4) ? { mimeType: mp4 } : {});
     rec.ondataavailable = e => e.data.size && parts.push(e.data);
     rec.onstop = () => {
       clearInterval(timer); stream.getTracks().forEach(t => t.stop());
@@ -261,9 +275,9 @@ function newStory(id) {
   showPanel(back('Nova uspomena', id), h('form', { onsubmit: async e => {
     e.preventDefault();
     if (!blob && !text.value.trim()) return toast('Snimi ili napiši odgovor pre čuvanja.');
-    const s = { id: uid(), personId: id, question: q.value.trim(), text: text.value.trim(), audio: blob, created: Date.now() };
+    let s = { id: uid(), personId: id, question: q.value.trim(), text: text.value.trim(), audio: blob, created: Date.now() };
     save.disabled = true;
-    if (!await guard(() => store.saveStory(s))) { save.disabled = false; return; }
+    if (!await guard(async () => { s = await store.saveStory(s); })) { save.disabled = false; return; }
     stories.push(s); refresh(); openPerson(id, false); toast('Uspomena je sačuvana.');
   } }, q,
     h('button', { type: 'button', class: 'link', onclick: () => { i = (i + 1) % qs.length; q.value = qs[i]; } }, 'Drugo pitanje'),
@@ -292,8 +306,10 @@ $('#start').addEventListener('submit', async e => {
 async function importFile(e) {
   const file = e.target.files[0]; e.target.value = '';
   if (!file || (tree && !confirm('Uvoz zamenjuje celu trenutnu krošnju i sve uspomene. Nastaviti?'))) return;
+  toast('Učitavam kopiju…');
   try { await store.importAll(file); location.reload(); }
-  catch (err) { console.error(err); toast('Ovaj fajl nije ispravna kopija krošnje. Ništa nije promenjeno.'); }
+  catch (err) { console.error(err); toast(err instanceof SyntaxError || ['format', 'audio'].includes(err.message)
+    ? 'Ovaj fajl nije ispravna kopija krošnje. Ništa nije promenjeno.' : 'Uvoz nije uspeo i ništa nije promenjeno. Pokušaj ponovo.'); }
 }
 document.querySelectorAll('.import').forEach(i => i.addEventListener('change', importFile));
 
@@ -320,10 +336,35 @@ $('#search').addEventListener('submit', e => {
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#panel').hidden && !e.target.matches('input,textarea,select')) closePanel(); });
 
 view = new TreeView({ canvas: $('#sky'), layer: $('#people'), stage: $('#stage'), onSelect: openPerson });
-try {
+
+async function boot() {
+  $('#failed').hidden = true;
+  if (store.online) {
+    const email = await signIn(toast);
+    $('#account').hidden = false; $('#email').textContent = email;
+    $('#where').textContent = 'Krošnja se čuva na tvom nalogu i vidiš je samo ti.';
+  }
   [tree, stories] = await Promise.all([store.loadTree(), store.loadStories()]);
-  if (tree) begin(); else $('#welcome').hidden = false;
-} catch (e) {
-  console.error(e); $('#welcome').hidden = false;
-  toast('Pregledač ne dozvoljava čuvanje podataka. Isključi privatni režim, pa otvori ponovo.');
+  if (tree) return begin();
+  const old = store.online && await store.localTree();
+  if (old) {
+    $('#move').hidden = false;
+    $('#move p').textContent = `Na ovom uređaju već postoji ${old.name} (osoba: ${old.people.length}).`;
+  }
+  $('#welcome').hidden = false;
 }
+async function run() {
+  try { await boot(); } catch (e) {
+    console.error(e); $('#failed').hidden = false;
+    $('#failed p').textContent = store.online ? 'Krošnja ne može da se učita. Podaci su sigurni na nalogu. Proveri internet vezu, pa pokušaj ponovo.'
+      : 'Pregledač ne dozvoljava čuvanje podataka. Isključi privatni režim, pa pokušaj ponovo.';
+  }
+}
+$('#retry').onclick = run;
+$('#signout').onclick = () => guard(signOut);
+$('#move button').onclick = async e => {
+  e.target.disabled = true; e.target.textContent = 'Prebacujem…';
+  if (await guard(store.moveLocalToAccount)) location.reload();
+  e.target.disabled = false; e.target.textContent = 'Prebaci na moj nalog';
+};
+run();
