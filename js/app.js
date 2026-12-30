@@ -3,13 +3,14 @@ import { signIn, signOut } from './auth.js';
 import { index, childrenOf, siblingsOf, pathsFrom, kinship, sideOf, SIDE } from './kin.js';
 import { TreeView } from './view.js';
 import { h, fullName, years, initials } from './ui.js';
+import { resize, cropper, showPhoto } from './photo.js';
 import { createAlbum, thumbs } from './album.js';
 
 const $ = s => document.querySelector(s);
 const uid = () => crypto.randomUUID();
 let tree, pages = [], view, selected = null, paths, byId;
 
-const blank = o => ({ id: uid(), first: '', last: '', gender: '', birth: '', death: '', deceased: false, place: '', photo: '', parents: [], partners: [], ...o });
+const blank = o => ({ id: uid(), first: '', last: '', gender: '', birth: '', death: '', deceased: false, place: '', photo: '', full: '', crop: null, parents: [], partners: [], ...o });
 const kin = id => kinship(paths.get(id), byId);
 
 function toast(text) {
@@ -102,7 +103,9 @@ function openPerson(id, move = true) {
 
   showPanel(
     h('header', { class: 'who' },
-      h('div', { class: 'portrait' }, p.photo ? h('img', { src: p.photo, alt: '' }) : initials(p)),
+      p.photo ? h('button', { type: 'button', class: 'portrait', 'aria-label': `Prikaži celu sliku: ${fullName(p)}`,
+        onclick: () => showPhoto(fullName(p), p.photo, p.full && (() => store.photoUrl(p.full))) }, h('img', { src: p.photo, alt: '' }))
+        : h('div', { class: 'portrait' }, initials(p)),
       h('div', {}, h('h2', {}, fullName(p)), h('p', {}, [id === tree.meId ? 'to si ti' : kin(id), years(p), p.place].filter(Boolean).join(', '))),
       h('button', { type: 'button', class: 'x', 'aria-label': 'Zatvori', onclick: closePanel }, '×')),
     h('div', { class: 'row' },
@@ -119,17 +122,36 @@ function openPerson(id, move = true) {
 
 /* ---------- Osobe ---------- */
 
-async function shrink(file) {
-  const img = await createImageBitmap(file), s = Math.min(img.width, img.height), c = document.createElement('canvas');
-  c.width = c.height = 360;
-  c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 360, 360);
-  return c.toDataURL('image/jpeg', .85);
-}
-
 function personForm(p, { extra, submit, onsave, askGender }) {
-  let photo = p.photo;
+  let photo = p.photo, full = p.full ?? '', fresh = null, tool = null; // fresh: nova slika koja još nije poslata
   const field = (name, label, attrs = {}) => h('label', {}, label, h('input', { name, value: p[name], maxlength: '80', autocomplete: 'off', ...attrs }));
-  const preview = h('div', { class: 'portrait' }, photo ? h('img', { src: photo, alt: '' }) : initials(p));
+  const photoBox = h('div', { class: 'photo' });
+  async function adjust(blob, crop) {
+    try { tool = await cropper(blob, crop); } catch (e) { console.error(e); toast('Ova slika ne može da se otvori. Probaj JPG ili PNG.'); return false; }
+    drawPhoto(); return true;
+  }
+  async function pick(e) {
+    const file = e.target.files[0]; if (!file) return;
+    let blob;
+    try { blob = await resize(file); } catch (err) { console.error(err); return toast('Ova slika ne može da se otvori. Probaj JPG ili PNG.'); }
+    if (await adjust(blob)) fresh = blob;
+  }
+  function drawPhoto() {
+    const any = tool || photo;
+    photoBox.classList.toggle('cropping', !!tool);
+    const links = [
+      h('label', { class: 'link file' }, any ? 'Druga slika' : 'Izaberi fotografiju', h('input', { type: 'file', accept: 'image/*', onchange: pick })),
+      !tool && photo && full && h('button', { type: 'button', class: 'link', onclick: async () => {
+        let blob;
+        try { blob = await store.photoBlob(full); } catch (e) { console.error(e); return toast('Slika trenutno ne može da se učita. Pokušaj ponovo.'); }
+        adjust(blob, p.crop);
+      } }, 'Podesi isečak'),
+      any && h('button', { type: 'button', class: 'link danger', onclick: () => { photo = full = ''; fresh = tool = null; drawPhoto(); } }, 'Skloni'),
+    ];
+    photoBox.replaceChildren(tool ? tool.el : h('div', { class: 'portrait' }, photo ? h('img', { src: photo, alt: '' }) : initials(p)),
+      h('div', { class: 'photo-links' }, links));
+  }
+  drawPhoto();
   const death = h('div', { hidden: !p.deceased }, field('death', 'Godina smrti', { inputmode: 'numeric', maxlength: '20' }));
   const form = h('form', { onsubmit: async e => {
     e.preventDefault();
@@ -137,15 +159,17 @@ function personForm(p, { extra, submit, onsave, askGender }) {
     const deceased = f.has('deceased'), btn = form.querySelector('.primary');
     if (askGender && !f.has('gender')) { toast('Izaberi pol, od njega zavisi naziv srodstva.'); form.elements.gender.focus(); return; }
     btn.disabled = true;
-    await onsave({ first: v('first'), last: v('last'), gender: v('gender'), birth: v('birth'), place: v('place'), deceased, death: deceased ? v('death') : '', photo }, f);
+    // Cela slika se šalje prva. Ako čuvanje osobe ne uspe, sklanja se; ako uspe, sklanja se stara.
+    const cut = tool ? tool.result() : { photo, crop: photo ? p.crop ?? null : null };
+    let ref = full;
+    if (!fresh || await guard(async () => { ref = await store.savePhoto(fresh); })) {
+      const done = await onsave({ first: v('first'), last: v('last'), gender: v('gender'), birth: v('birth'), place: v('place'), deceased, death: deceased ? v('death') : '', ...cut, full: ref }, f);
+      const extraRef = done ? (p.full !== ref && p.full) : (fresh && ref);
+      if (extraRef) store.dropPhoto(extraRef).catch(e => console.warn(e));
+    }
     btn.disabled = false;
   } },
-    h('div', { class: 'photo' }, preview, h('label', { class: 'link file' }, 'Izaberi fotografiju',
-      h('input', { type: 'file', accept: 'image/*', onchange: async e => {
-        const file = e.target.files[0]; if (!file) return;
-        try { photo = await shrink(file); preview.replaceChildren(h('img', { src: photo, alt: '' })); }
-        catch { toast('Ova slika ne može da se otvori. Probaj JPG ili PNG.'); }
-      } }))),
+    photoBox,
     h('div', { class: 'two' }, field('first', 'Ime', { required: true }), field('last', 'Prezime')),
     h('label', {}, 'Pol', h('select', { name: 'gender' }, [['f', 'Žensko'], ['m', 'Muško'], ['', 'Ne želim da navedem']].map(([v, t]) =>
       h('option', { value: v, selected: !askGender && p.gender === v }, t)),
@@ -159,7 +183,9 @@ function personForm(p, { extra, submit, onsave, askGender }) {
 function editPerson(id) {
   const p = byId.get(id);
   showPanel(back('Podaci', id), personForm(p, { submit: 'Sačuvaj', onsave: async d => {
-    if (await commit(t => Object.assign(t.people.find(x => x.id === id), d))) openPerson(id, false);
+    const ok = await commit(t => Object.assign(t.people.find(x => x.id === id), d));
+    if (ok) openPerson(id, false);
+    return ok;
   } }));
 }
 
@@ -204,10 +230,11 @@ function addRelative(id, rel, gender, label) {
           n.parents = [...me.parents];
         }
       });
-      if (!ok) return;
+      if (!ok) return false;
       toast(`${d.first} je sada u krošnji.`);
       openPerson(id, false);
       view.fit();
+      return true;
     } }));
   if (!isNarrow()) $('#panel input[name=first]').focus({ preventScroll: true });
 }
@@ -223,7 +250,9 @@ async function removePerson(id) {
   if (!confirm(`Ukloniti osobu ${fullName(p)}${own.length ? ` i ceo njen album (strana: ${own.length})` : ''}? Ovo ne može da se vrati.`)) return;
   if (!await guard(async () => { for (const p of own) await store.deletePage(p); })) return;
   pages = pages.filter(p => p.personId !== id);
-  if (await commit(t => { t.people = rest; })) closePanel();
+  if (!await commit(t => { t.people = rest; })) return;
+  closePanel();
+  if (p.full) store.dropPhoto(p.full).catch(e => console.warn(e));
 }
 
 /* ---------- Pokretanje ---------- */
@@ -276,7 +305,7 @@ $('#search').addEventListener('submit', e => {
   const p = tree.people.find(x => fullName(x).toLowerCase().includes(t));
   p ? openPerson(p.id) : toast('Nema nikoga sa tim imenom.');
 });
-addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#album').open && !$('#panel').hidden && !e.target.matches('input,textarea,select')) closePanel(); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && !document.querySelector('dialog[open]') && !$('#panel').hidden && !e.target.matches('input,textarea,select')) closePanel(); });
 
 view = new TreeView({ canvas: $('#sky'), layer: $('#people'), stage: $('#stage'), onSelect: openPerson });
 

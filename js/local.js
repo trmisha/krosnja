@@ -36,13 +36,27 @@ export const savePage = async p => { await run(['stories'], 'readwrite', t => t.
 export const deletePage = p => run(['stories'], 'readwrite', t => t.objectStore('stories').delete(p.id));
 export const blobOf = async (p, kind) => p[kind];
 export const urlOf = async (p, kind) => URL.createObjectURL(p[kind]);
+// Cele slike osoba: u podacima osobe stoji samo oznaka (`full`).
+export const savePhoto = async blob => { const ref = `photo:${crypto.randomUUID()}`; await run(['kv'], 'readwrite', t => t.objectStore('kv').put(blob, ref)); return ref; };
+export const photoBlob = ref => run(['kv'], 'readonly', t => t.objectStore('kv').get(ref));
+export const photoUrl = async ref => URL.createObjectURL(await photoBlob(ref));
+export const dropPhoto = ref => run(['kv'], 'readwrite', t => t.objectStore('kv').delete(ref));
 // Linkovi za sećanje postoje samo uz nalog.
 export const loadLinks = async () => [];
 export const linkOf = () => null;
 export const createLink = async () => {};
 export const cancelLink = async () => {};
+// Ovde `full` kod osoba nosi samu sliku, ne oznaku.
 export const replaceAll = (tree, pages) => run(['kv', 'stories'], 'readwrite', t => {
-  t.objectStore('kv').put(tree, 'tree');
+  const kv = t.objectStore('kv');
+  kv.clear();
+  const people = tree.people.map(p => {
+    if (!p.full) return p;
+    const ref = `photo:${crypto.randomUUID()}`;
+    kv.put(p.full, ref);
+    return { ...p, full: ref };
+  });
+  kv.put({ ...tree, people }, 'tree');
   const os = t.objectStore('stories');
   os.clear();
   pages.forEach(p => os.put(p));

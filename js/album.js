@@ -1,6 +1,7 @@
 // Album osobe. Jedna strana: slika, propratni tekst i sećanje (audio ili video zapis).
 import * as store from './store.js';
 import { h, fullName } from './ui.js';
+import { resize } from './photo.js';
 import { memoryField } from './recorder.js';
 import { ABOUT_PHOTO, FOR_LIVING, FOR_GONE } from './questions.js';
 
@@ -29,14 +30,6 @@ export const thumbs = (pages, open) => h('div', { class: 'thumbs' }, pages.map((
   return h('button', { type: 'button', class: 'thumb', 'aria-label': `Strana ${i + 1}: ${p.question || p.text || 'slika'}`, onclick: () => open(p) },
     has(p, 'photo') ? fill(h('img', { alt: '' }), p, 'photo') : h('span', {}, p.question || p.text || 'Sećanje'), mark);
 }));
-
-async function resize(file, max = 1800) {
-  const img = await createImageBitmap(file), k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
-  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-  const x = c.getContext('2d');
-  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
-  return new Promise((ok, no) => c.toBlob(b => (b ? ok(b) : no(new Error('image'))), 'image/jpeg', .85));
-}
 
 export function createAlbum({ toast, guard, pagesOf, person, saved, removed }) {
   const box = document.querySelector('#album');

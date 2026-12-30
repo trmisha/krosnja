@@ -88,9 +88,7 @@ async function upload(p, sent) {
   const out = { ...p };
   for (const [kind, key] of Object.entries(KINDS)) {
     if (p[kind]) {
-      const path = `${uid}/${crypto.randomUUID()}`;
-      ok(await bucket().upload(path, p[kind], { contentType: p[kind].type || 'application/octet-stream', upsert: false }));
-      sent.push(path); out[key] = path;
+      out[key] = await send(p[kind], sent);
     }
     delete out[kind];
   }
@@ -163,9 +161,22 @@ async function followLink(p, prev) {
 
 export const blobOf = async (p, kind) => p[kind] ?? ok(await bucket().download(p[KINDS[kind]]));
 
+// Cele slike osoba: u podacima osobe stoji samo putanja (`full`).
+async function send(blob, sent) {
+  const path = `${uid}/${crypto.randomUUID()}`;
+  ok(await bucket().upload(path, blob, { contentType: blob.type || 'application/octet-stream', upsert: false }));
+  sent?.push(path);
+  return path;
+}
+export const savePhoto = blob => send(blob);
+export const photoBlob = async path => ok(await bucket().download(path));
+export const photoUrl = path => signedUrl(path);
+export const dropPhoto = path => drop([path]);
+
 const signed = new Map();
-export async function urlOf(p, kind) {
-  const path = p[KINDS[kind]], hit = signed.get(path);
+export const urlOf = (p, kind) => signedUrl(p[KINDS[kind]]);
+async function signedUrl(path) {
+  const hit = signed.get(path);
   if (hit && hit.until > Date.now()) return hit.url;
   const url = ok(await bucket().createSignedUrl(path, 7200)).signedUrl;
   signed.set(path, { url, until: Date.now() + 5400e3 });
@@ -178,10 +189,13 @@ export async function replaceAll(tree, pages) {
     const { error } = await sb.from('stories').select('photo_path').limit(1);
     if (error) throw error.code === '42703' ? new Error('needs_upgrade') : new Error(error.message);
   }
-  const old = last ? (await loadPages()).flatMap(pathsOf) : [], sent = [], rows = [];
+  const old = last ? [...(await loadPages()).flatMap(pathsOf), ...(await loadTree()).people.map(p => p.full).filter(Boolean)] : [];
+  const sent = [], rows = [], people = [];
   try {
     for (const p of pages) rows.push({ id: p.id, ...toRow(await upload(p, sent)) });
-    await push(tree, rows);
+    // Ovde `full` kod osoba nosi samu sliku, ne putanju.
+    for (const p of tree.people) people.push(p.full ? { ...p, full: await send(p.full, sent) } : p);
+    await push({ ...tree, people }, rows);
   } catch (e) { await drop(sent); throw e; }
   await drop(old);
 }

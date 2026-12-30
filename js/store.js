@@ -6,12 +6,14 @@ import * as cloud from './cloud.js';
 export const online = cloud.configured;
 const db = online ? cloud : local;
 
-export const { loadTree, saveTree, loadPages, savePage, deletePage, urlOf, loadLinks, linkOf, createLink, cancelLink } = db;
+export const { loadTree, saveTree, loadPages, savePage, deletePage, urlOf, savePhoto, photoUrl, photoBlob, dropPhoto, loadLinks, linkOf, createLink, cancelLink } = db;
 
 // Krošnja napravljena u ovom pregledaču pre prijave. Lokalna kopija ostaje netaknuta.
 export const localTree = () => local.loadTree().catch(() => undefined);
 export async function moveLocalToAccount() {
-  await cloud.replaceAll(await local.loadTree(), (await local.loadPages()).map(p => ({ ...p, id: crypto.randomUUID() })));
+  const tree = await local.loadTree(), people = [];
+  for (const p of tree.people) people.push(p.full ? { ...p, full: await local.photoBlob(p.full) } : p);
+  await cloud.replaceAll({ ...tree, people }, (await local.loadPages()).map(p => ({ ...p, id: crypto.randomUUID() })));
 }
 
 // Kopija: oznaka, dužina opisa, opis (JSON), pa redom sve slike i snimci.
@@ -22,16 +24,18 @@ const KINDS = ['photo', 'memory'];
 export async function exportAll() {
   const tree = await db.loadTree(), files = [], pages = [];
   let offset = 0;
+  const add = b => { files.push(b); offset += b.size; return { offset: offset - b.size, size: b.size, type: b.type }; };
+  const people = [];
+  for (const p of tree.people) people.push(p.full ? { ...p, full: add(await db.photoBlob(p.full)) } : p);
   for (const p of await db.loadPages()) {
     const out = { personId: p.personId, question: p.question, text: p.text, created: p.created, memoryType: p.memoryType };
     for (const kind of KINDS) {
       if (!p[kind] && !p[`${kind}Path`]) continue;
-      const b = await db.blobOf(p, kind);
-      out[kind] = { offset, size: b.size, type: b.type }; offset += b.size; files.push(b);
+      out[kind] = add(await db.blobOf(p, kind));
     }
     pages.push(out);
   }
-  const head = new TextEncoder().encode(JSON.stringify({ app: 'krosnja', version: 2, tree, pages }));
+  const head = new TextEncoder().encode(JSON.stringify({ app: 'krosnja', version: 2, tree: { ...tree, people }, pages }));
   return new Blob([MAGIC, String(head.length).padStart(12, '0'), head, ...files], { type: 'application/octet-stream' });
 }
 
@@ -54,17 +58,19 @@ export async function importAll(file) {
   const ids = new Set(d.tree.people.map(p => p.id));
   if (!ids.has(d.tree.meId)) throw new Error('format');
   const refs = a => (Array.isArray(a) ? a.filter(x => ids.has(x)) : []);
-  const people = d.tree.people.map(p => ({
-    id: str(p.id), first: str(p.first), last: str(p.last), gender: ['m', 'f'].includes(p.gender) ? p.gender : '',
-    birth: str(p.birth), death: str(p.death), deceased: !!p.deceased, place: str(p.place),
-    photo: str(p.photo).startsWith('data:image/') ? p.photo : '',
-    parents: refs(p.parents), partners: refs(p.partners),
-  }));
   const cut = f => {
     if (!f) return null;
     if (!(f.offset >= 0 && f.size >= 0 && start + f.offset + f.size <= file.size)) throw new Error('format');
     return file.slice(start + f.offset, start + f.offset + f.size, str(f.type));
   };
+  const people = d.tree.people.map(p => ({
+    id: str(p.id), first: str(p.first), last: str(p.last), gender: ['m', 'f'].includes(p.gender) ? p.gender : '',
+    birth: str(p.birth), death: str(p.death), deceased: !!p.deceased, place: str(p.place),
+    photo: str(p.photo).startsWith('data:image/') ? p.photo : '',
+    full: (v2 && cut(p.full)) || '',
+    crop: [p.crop?.x, p.crop?.y, p.crop?.k].every(Number.isFinite) ? { x: p.crop.x, y: p.crop.y, k: p.crop.k } : null,
+    parents: refs(p.parents), partners: refs(p.partners),
+  }));
   const pages = (d.pages ?? d.stories ?? []).filter(p => ids.has(p.personId)).map(p => {
     const memory = v2 ? cut(p.memory) : p.audio ? dataUrlToBlob(p.audio) : null;
     return {
