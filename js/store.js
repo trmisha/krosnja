@@ -6,7 +6,7 @@ import * as cloud from './cloud.js';
 export const online = cloud.configured;
 const db = online ? cloud : local;
 
-export const { loadTree, saveTree, loadPages, savePage, deletePage, urlOf } = db;
+export const { loadTree, saveTree, loadPages, savePage, deletePage, urlOf, loadLinks, linkOf, createLink, cancelLink } = db;
 
 // Krošnja napravljena u ovom pregledaču pre prijave. Lokalna kopija ostaje netaknuta.
 export const localTree = () => local.loadTree().catch(() => undefined);

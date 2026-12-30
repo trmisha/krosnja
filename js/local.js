@@ -36,6 +36,11 @@ export const savePage = async p => { await run(['stories'], 'readwrite', t => t.
 export const deletePage = p => run(['stories'], 'readwrite', t => t.objectStore('stories').delete(p.id));
 export const blobOf = async (p, kind) => p[kind];
 export const urlOf = async (p, kind) => URL.createObjectURL(p[kind]);
+// Linkovi za sećanje postoje samo uz nalog.
+export const loadLinks = async () => [];
+export const linkOf = () => null;
+export const createLink = async () => {};
+export const cancelLink = async () => {};
 export const replaceAll = (tree, pages) => run(['kv', 'stories'], 'readwrite', t => {
   t.objectStore('kv').put(tree, 'tree');
   const os = t.objectStore('stories');

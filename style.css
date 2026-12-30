@@ -118,13 +118,14 @@ legend{font-weight:700;padding:0 4px}
 .thumb svg{width:16px;height:16px;fill:currentColor}
 #panel .thumbs+.primary,#panel .quiet+.primary{margin-top:12px}
 
-#album{--card:#243122;--on:#f2f6ec;--dim:#b9c8b0;width:min(1180px,calc(100vw - 48px));height:min(780px,calc(100dvh - 48px));max-width:none;max-height:none;padding:0;border:0;border-radius:14px;background:var(--card);color:var(--on);box-shadow:0 24px 80px rgba(10,20,6,.6)}
+#album,.invite{--card:#243122;--on:#f2f6ec;--dim:#b9c8b0}
+#album{width:min(1180px,calc(100vw - 48px));height:min(780px,calc(100dvh - 48px));max-width:none;max-height:none;padding:0;border:0;border-radius:14px;background:var(--card);color:var(--on);box-shadow:0 24px 80px rgba(10,20,6,.6)}
 #album[open]{display:flex;flex-direction:column}
 #album::backdrop{background:rgba(22,34,18,.72)}
-#album :focus-visible{outline-color:#cfe88a}
+#album :focus-visible,.invite :focus-visible{outline-color:#cfe88a}
 #album .leaf:focus{outline:none}
-#album .link{color:#cfe88a}
-#album .danger{color:#ffb39c}
+#album .link,.invite .link{color:#cfe88a}
+#album .danger,.invite .danger{color:#ffb39c}
 .ahead{display:flex;align-items:center;gap:20px;padding:14px 26px 0}
 .ahead h2{flex:1;min-width:0;font-size:22px;font-weight:500;color:var(--dim)}
 .ahead .x{margin:0 -12px 0 0;align-self:center}
@@ -148,8 +149,8 @@ legend{font-weight:700;padding:0 4px}
 .ghost:hover:not(:disabled){background:#33452f}
 .ghost:disabled{opacity:.35;cursor:default}
 .ghost.live{background:var(--rust);border-color:var(--rust);font-variant-numeric:tabular-nums}
-#album .primary{background:#cfe88a;color:#1d2b1c;width:auto;padding:0 26px}
-#album .primary:hover{background:#dcf0a4}
+#album .primary,.invite .primary{background:#cfe88a;color:#1d2b1c;width:auto;padding:0 26px}
+#album .primary:hover,.invite .primary:hover{background:#dcf0a4}
 .leaf label:not(.file,.drop){font-weight:400;color:var(--dim)}
 .leaf input:not([type=file]),.leaf textarea{color:var(--ink)}
 .leaf.edit{align-items:start}
@@ -163,7 +164,7 @@ legend{font-weight:700;padding:0 4px}
 .under{display:flex;gap:20px;justify-content:center;margin-top:10px}
 .tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .tools .file{display:inline-flex;align-items:center;font-weight:400}
-#album .tools .file{color:var(--on)}
+#album .tools .file,.invite .tools .file{color:var(--on)}
 @media(max-width:760px){
   #album{width:100vw;height:100dvh;border-radius:0}
   .leaf,.leaf.nophoto{grid-template-columns:minmax(0,1fr);gap:24px;padding:16px 20px;align-items:start;align-content:start}
@@ -175,3 +176,25 @@ legend{font-weight:700;padding:0 4px}
 }
 .leaf input:not([type=file]){width:100%;min-height:46px;padding:9px 12px;border:1px solid #9fb193;border-radius:9px;background:#fff}
 #album[open]~#toast{background:var(--paper);color:var(--ink);box-shadow:0 6px 24px rgba(0,0,0,.5)}
+a.ghost{display:inline-flex;align-items:center;text-decoration:none}
+.ask{margin-top:22px;display:grid;gap:10px;justify-items:start}
+.ask .quiet{margin:0}
+#news{position:fixed;left:50%;top:74px;translate:-50% 0;display:flex;align-items:center;gap:14px;max-width:calc(100vw - 32px);padding:4px 6px 4px 18px;border-radius:12px;background:var(--ink);color:#fff;box-shadow:0 8px 26px rgba(24,36,14,.4)}
+#news .link{color:#cfe88a}
+#news .x{margin:0;align-self:center}
+@media(max-width:760px){#news{top:116px;width:calc(100vw - 32px)}#news span{flex:1}}
+
+/* Strana koju otvara onaj ko je dobio link */
+.invite{height:auto;min-height:100dvh;overflow:auto;background:var(--card);color:var(--on)}
+.invite main{max-width:680px;margin:auto;padding:28px 20px max(40px,env(safe-area-inset-bottom));display:grid;gap:22px}
+.invite h1{font-size:32px}
+.invite h2{font-size:26px;font-weight:500}
+.invite .story-text{font-size:20px;white-space:pre-wrap;overflow-wrap:anywhere}
+.invite .memory{margin:0}
+.invite .memory .quiet{font-size:18px}
+.invite .tools{display:grid}
+.invite .tools>.ghost{min-height:60px;font-size:20px;justify-content:center;text-align:center}
+.invite .tools>.ghost:first-child:not(.live){background:#cfe88a;border-color:#cfe88a;color:#1d2b1c;font-weight:700}
+.invite #send{width:100%;min-height:60px;font-size:21px}
+.invite .photo-frame img{max-height:56dvh}
+.invite .note{color:var(--dim);font-size:16px}

@@ -18,6 +18,8 @@ GitHub: Settings → Pages → Deploy from a branch → `main`, `/ (root)`.
 - `js/layout.js`: raspored krošnje po generacijama
 - `js/view.js`: crtanje, pomeranje i zum
 - `js/app.js`: panel i forme za osobe
+- `secanje.html`, `js/invite.js`: strana za onoga ko je dobio link za sećanje, bez naloga
+- `js/recorder.js`: snimanje glasa i videa
 - `js/album.js`: albumi: slika, tekst i sećanje (audio ili video)
 
 Podaci o porodici ne nalaze se u ovom repozitorijumu, već u Supabase bazi, gde svaki nalog vidi samo svoju krošnju. Dok `js/config.js` nije popunjen, čuvaju se samo u pregledaču.

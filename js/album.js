@@ -1,16 +1,10 @@
 // Album osobe. Jedna strana: slika, propratni tekst i sećanje (audio ili video zapis).
 import * as store from './store.js';
 import { h, fullName } from './ui.js';
+import { memoryField } from './recorder.js';
 import { ABOUT_PHOTO, FOR_LIVING, FOR_GONE } from './questions.js';
 
-const MAX = 50 * 1024 * 1024; // najveći fajl na besplatnom Supabase planu
-const LIMIT = { audio: 45 * 60, video: 5 * 60 }; // sekunde, da snimak sigurno stane u MAX
-const TYPES = {
-  audio: ['audio/mp4;codecs=mp4a.40.2'],
-  video: ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/webm;codecs=vp8,opus'],
-};
 const has = (p, kind) => !!(p[kind] || p[`${kind}Path`]);
-const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 const ICON = {
   audio: '<svg viewBox="0 0 24 24"><path d="M12 15a4 4 0 0 0 4-4V6a4 4 0 0 0-8 0v5a4 4 0 0 0 4 4zm7-4a7 7 0 0 1-6 6.9V21h-2v-3.1A7 7 0 0 1 5 11h2a5 5 0 0 0 10 0z"/></svg>',
@@ -95,13 +89,44 @@ export function createAlbum({ toast, guard, pagesOf, person, saved, removed }) {
         h('div', { class: 'words' }, p.question && h('h3', {}, p.question), p.text && h('p', {}, p.text),
           h('section', { class: 'memory' }, h('h4', {}, 'Sećanje'), media || [
             h('p', { class: 'quiet' }, 'Ova strana još nema snimljeno sećanje.'),
-            h('button', { type: 'button', class: 'ghost', onclick: () => edit(p) }, 'Dodaj sećanje')]))),
+            h('div', { class: 'tools' }, h('button', { type: 'button', class: 'ghost', onclick: () => edit(p) }, 'Snimi ili dodaj ovde')),
+            store.online && ask(p)]))),
       h('footer', { class: 'afoot' },
         h('button', { type: 'button', class: 'ghost', disabled: at === 0, 'aria-label': 'Prethodna strana', onclick: () => turn(-1) }, '←'),
         h('span', {}, `${at + 1} / ${list.length}`),
         h('button', { type: 'button', class: 'ghost', disabled: at === list.length - 1, 'aria-label': 'Sledeća strana', onclick: () => turn(1) }, '→'),
         h('button', { type: 'button', class: 'ghost', onclick: () => edit(null) }, 'Nova strana')));
     urls = mine;
+  }
+
+  // Molba za sećanje: link koji osoba otvara bez naloga.
+  function ask(p) {
+    const el = h('div', { class: 'ask' });
+    const act = async (btn, work) => { btn.disabled = true; if (await guard(work)) draw(); btn.disabled = false; };
+    const draw = () => {
+      const l = store.linkOf(p);
+      if (!l) {
+        return el.replaceChildren(h('p', { class: 'quiet' }, 'Ili pošalji link: osoba ga otvori na svom telefonu, bez naloga, i ispriča priču.'),
+          h('button', { type: 'button', class: 'primary', onclick: e => act(e.target, () => store.createLink(p)) }, 'Napravi link za sećanje'));
+      }
+      const message = `Ispričaj mi priču o ${has(p, 'photo') ? 'ovoj slici' : 'ovom događaju'}. Otvori link i pritisni dugme za snimanje: ${l.url}`;
+      const field = h('input', { value: l.url, readonly: true, 'aria-label': 'Link za sećanje', onclick: e => e.target.select() });
+      const copy = async () => {
+        try { await navigator.clipboard.writeText(message); toast('Poruka sa linkom je kopirana. Nalepi je u razgovor.'); }
+        catch { field.focus(); field.select(); toast('Link je označen. Kopiraj ga, pa nalepi u razgovor.'); }
+      };
+      const text = encodeURIComponent(message);
+      el.replaceChildren(
+        h('p', { class: 'quiet' }, `Čeka se sećanje. Link važi do ${l.until.toLocaleDateString('sr-Latn-RS')} i može da se iskoristi jednom. Ko ga ima, vidi ovu stranu.`), field,
+        h('div', { class: 'tools' },
+          navigator.share && h('button', { type: 'button', class: 'ghost', onclick: () => navigator.share({ text: message }).catch(() => {}) }, 'Podeli'),
+          h('button', { type: 'button', class: 'ghost', onclick: copy }, 'Kopiraj poruku'),
+          h('a', { class: 'ghost', href: `viber://forward?text=${text}` }, 'Viber'),
+          h('a', { class: 'ghost', href: `https://wa.me/?text=${text}`, target: '_blank', rel: 'noopener' }, 'WhatsApp')),
+        h('button', { type: 'button', class: 'link danger', onclick: e => act(e.target, () => store.cancelLink(p)) }, 'Poništi link'));
+    };
+    draw();
+    return el;
   }
 
   async function remove(p) {
@@ -117,6 +142,7 @@ export function createAlbum({ toast, guard, pagesOf, person, saved, removed }) {
     const p = prev ? { ...prev } : { id: crypto.randomUUID(), personId: who, question: '', text: '', created: Date.now(), photo: null, memory: null, memoryType: null };
     const mine = [], url = b => { const u = URL.createObjectURL(b); mine.push(u); return u; };
     const touch = () => { dirty = true; };
+    let stopField;
 
     const title = h('input', { value: p.question, maxlength: '200', autocomplete: 'off', placeholder: 'npr. Leto na Tari, 1984.', oninput: touch });
     const text = h('textarea', { rows: '4', placeholder: 'Ko je na slici, gde i kada je nastala…', oninput: touch }, p.text);
@@ -150,70 +176,13 @@ export function createAlbum({ toast, guard, pagesOf, person, saved, removed }) {
       }
     }
 
-    const memoryBox = h('section', { class: 'memory' });
-    function setMemory(blob, type) {
-      if (blob.size > MAX) { toast('Snimak je veći od 50 MB. Skrati ga ili ga snimi ovde.'); return drawMemory(); }
-      p.memory = blob; p.memoryPath = null; p.memoryType = type; touch(); drawMemory();
-    }
-    function drawMemory() {
-      const kids = [h('h4', {}, 'Sećanje')];
-      if (has(p, 'memory')) {
-        const m = h(p.memoryType === 'video' ? 'video' : 'audio', { controls: true, preload: 'metadata', playsinline: '' });
-        if (p.memory) m.src = url(p.memory); else fill(m, p, 'memory', mine);
-        kids.push(m, h('button', { type: 'button', class: 'link danger', onclick: () => {
-          if (!confirm('Skloniti ovo sećanje sa strane?')) return;
-          p.memory = p.memoryPath = p.memoryType = null; touch(); drawMemory();
-        } }, 'Skloni i snimi ponovo'));
-      } else {
-        kids.push(h('p', { class: 'quiet' }, 'Neka ispriča priču o ovoj slici ili događaju. Video može da traje do 5 minuta.'),
-          h('div', { class: 'tools' },
-            h('button', { type: 'button', class: 'ghost', onclick: () => record('audio') }, 'Snimi glas'),
-            h('button', { type: 'button', class: 'ghost', onclick: () => record('video') }, 'Snimi video'),
-            h('label', { class: 'ghost file' }, 'Dodaj fajl', h('input', { type: 'file', accept: 'audio/*,video/*', onchange: e => {
-              const f = e.target.files[0]; if (!f) return;
-              if (!/^(audio|video)\//.test(f.type)) return toast('Ovaj fajl nije zvučni ni video zapis.');
-              setMemory(f, f.type.startsWith('video') ? 'video' : 'audio');
-            } }))));
-      }
-      memoryBox.replaceChildren(...kids);
-    }
-
-    let asking = false;
-    async function record(type) {
-      if (!navigator.mediaDevices || !window.MediaRecorder) return toast('Ovaj pregledač ne podržava snimanje. Snimi kamerom telefona, pa izaberi „Dodaj fajl“.');
-      if (asking) return;
-      asking = true;
-      let stream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: type === 'video' && { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } });
-      } catch (e) {
-        console.error(e);
-        return toast(type === 'video' ? 'Kamera ili mikrofon nisu dostupni. Dozvoli pristup u podešavanjima pregledača.' : 'Mikrofon nije dostupan. Dozvoli pristup u podešavanjima pregledača.');
-      } finally { asking = false; }
-      const off = () => stream.getTracks().forEach(t => t.stop());
-      if (!memoryBox.isConnected) return off();
-      const parts = [], t0 = Date.now(), mimeType = TYPES[type].find(t => MediaRecorder.isTypeSupported(t));
-      let timer, keep = true;
-      const rec = new MediaRecorder(stream, { ...(mimeType && { mimeType }), audioBitsPerSecond: 96000, ...(type === 'video' && { videoBitsPerSecond: 1000000 }) });
-      rec.ondataavailable = e => e.data.size && parts.push(e.data);
-      rec.onstop = () => {
-        clearInterval(timer); off(); save.disabled = false; stop = null;
-        if (keep && memoryBox.isConnected) setMemory(new Blob(parts, { type: rec.mimeType || `${type}/mp4` }), type);
-      };
-      const end = () => { if (rec.state !== 'inactive') rec.stop(); };
-      const btn = h('button', { type: 'button', class: 'ghost live', onclick: end });
-      const tick = () => {
-        const s = (Date.now() - t0) / 1000;
-        btn.textContent = `Zaustavi ${clock(s)}`;
-        if (s >= LIMIT[type]) { toast('Dostignuto je najduže trajanje. Snimak je zadržan.'); end(); }
-      };
-      const live = type === 'video' && h('video', { muted: true, autoplay: true, playsinline: '' });
-      if (live) live.srcObject = stream;
-      memoryBox.replaceChildren(...[h('h4', {}, type === 'video' ? 'Snimam video' : 'Snimam glas'), live, h('div', { class: 'tools' }, btn)].filter(Boolean));
-      stop = () => { keep = false; end(); };
-      save.disabled = true; dirty = true;
-      rec.start(1000); tick(); timer = setInterval(tick, 500);
-    }
+    const field = memoryField({
+      toast, hint: 'Neka ispriča priču o ovoj slici ili događaju. Video može da traje do 5 minuta.',
+      current: { blob: p.memory, type: p.memoryType, load: has(p, 'memory') && (el => fill(el, p, 'memory', mine)) },
+      onchange: (blob, type) => { p.memory = blob; p.memoryPath = null; p.memoryType = type; touch(); },
+      onrecording: on => { save.disabled = on; if (on) dirty = true; },
+    });
+    stopField = field.stop;
 
     async function submit() {
       p.question = title.value.trim(); p.text = text.value.trim();
@@ -228,16 +197,16 @@ export function createAlbum({ toast, guard, pagesOf, person, saved, removed }) {
       read(); toast('Strana je u albumu.');
     }
 
-    drawPhoto(); drawMemory();
+    drawPhoto();
     show(
       h('header', { class: 'ahead' }, h('h2', {}, `${prev ? 'Izmena strane' : 'Nova strana'}: ${fullName(person(who))}`), x()),
       h('div', { class: 'leaf edit' }, photoBox, h('div', { class: 'words' },
         h('div', {}, h('label', {}, 'Naslov ili pitanje', title), h('button', { type: 'button', class: 'link', onclick: suggest }, 'Predloži pitanje')),
-        h('label', {}, 'Tekst uz sliku', text), memoryBox)),
+        h('label', {}, 'Tekst uz sliku', text), field.el)),
       h('footer', { class: 'afoot' }, save,
         h('button', { type: 'button', class: 'ghost', onclick: () => { if (mayLeave()) { dirty = false; pagesOf(who).length ? read() : box.close(); } } }, 'Odustani')));
-    urls = mine;
+    urls = mine; stop = stopField;
   }
 
-  return { open };
+  return { open, reload: () => { if (box.open && !box.querySelector('.edit') && !busy) read(); } };
 }

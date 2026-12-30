@@ -20,12 +20,14 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 3800);
 }
 
-const UPGRADE = 'Baza još nije spremna za albume. Pokreni ponovo supabase/schema.sql u Supabase SQL Editoru.';
+const UPGRADE = 'Baza još nije spremna za ovo. Pokreni ponovo supabase/schema.sql u Supabase SQL Editoru.';
 
 async function guard(work) {
   try { await work(); return true; } catch (e) {
     console.error(e);
-    toast(e.message === 'needs_upgrade' ? UPGRADE : store.online ? 'Čuvanje nije uspelo. Proveri internet vezu, pa pokušaj ponovo.'
+    toast(e.message === 'needs_upgrade' ? UPGRADE
+      : e.message === 'memory_arrived' ? 'Na ovu stranu je u međuvremenu stiglo sećanje preko linka. Odustani od izmene, pa osveži stranicu.'
+      : store.online ? 'Čuvanje nije uspelo. Proveri internet vezu, pa pokušaj ponovo.'
       : 'Čuvanje nije uspelo. Proveri da li na uređaju ima slobodnog prostora, pa pokušaj ponovo.');
     return false;
   }
@@ -285,8 +287,8 @@ async function boot() {
     $('#account').hidden = false; $('#email').textContent = email;
     $('#where').textContent = 'Krošnja se čuva na tvom nalogu i vidiš je samo ti.';
   }
-  [tree, pages] = await Promise.all([store.loadTree(), store.loadPages()]);
-  if (tree) return begin();
+  [tree, pages] = await Promise.all([store.loadTree(), store.loadPages(), store.loadLinks()]);
+  if (tree) { begin(); return news(); }
   const old = store.online && await store.localTree();
   if (old) {
     $('#move').hidden = false;
@@ -301,6 +303,22 @@ async function run() {
       : 'Pregledač ne dozvoljava čuvanje podataka. Isključi privatni režim, pa pokušaj ponovo.';
   }
 }
+// Sećanja koja su stigla preko linka. Šta je već viđeno pamti se na ovom uređaju.
+async function checkNews() {
+  const used = await store.loadLinks(), key = 'krosnja-seen', seen = Number(localStorage.getItem(key)) || 0;
+  const fresh = used.filter(l => l.used > seen).sort((a, b) => b.used - a.used);
+  if (!fresh.length) return;
+  if (fresh.some(l => !pages.find(p => p.id === l.pageId)?.memoryPath)) { pages = await store.loadPages(); refresh(); album.reload(); }
+  const page = pages.find(p => p.id === fresh[0].pageId), box = $('#news');
+  if (!page) return;
+  $('#news span').textContent = fresh.length === 1 ? `Stiglo je sećanje: ${page.question || fullName(byId.get(page.personId))}` : `Stigla su nova sećanja (${fresh.length})`;
+  box.hidden = false;
+  $('#news-open').onclick = () => { done(); openPerson(page.personId); album.open(page.personId, page.id); };
+  $('#news-close').onclick = done;
+  function done() { localStorage.setItem(key, fresh[0].used); box.hidden = true; }
+}
+const news = () => store.online && tree && checkNews().catch(e => console.warn(e));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) news(); });
 $('#retry').onclick = run;
 $('#signout').onclick = () => guard(signOut);
 $('#move button').onclick = async e => {

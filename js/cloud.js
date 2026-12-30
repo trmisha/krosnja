@@ -5,7 +5,8 @@ export const configured = !!(SUPABASE_URL && SUPABASE_KEY);
 let sb, uid;
 let last = null; // poslednja sačuvana verzija: { id, version, people: Map(id → JSON) }
 
-export async function client() {
+// Gost (link za sećanje) nikad ne koristi prijavu sačuvanu u ovom pregledaču.
+export async function client({ guest = false } = {}) {
   if (sb) return sb;
   await new Promise((ok, no) => {
     const s = document.createElement('script');
@@ -13,7 +14,8 @@ export async function client() {
     s.onload = ok; s.onerror = () => { s.remove(); no(new Error('supabase-js')); };
     document.head.append(s);
   });
-  sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, guest
+    ? { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } } : {});
   return sb;
 }
 export const setUser = id => { uid = id; };
@@ -58,20 +60,23 @@ export const saveTree = tree => push(tree);
 const KINDS = { photo: 'photoPath', memory: 'memoryPath' };
 
 function toRow(p, prev) {
-  const r = { person_id: p.personId, question: p.question, body: p.text, audio_path: p.memoryPath ?? null, created: p.created };
+  const r = { person_id: p.personId, question: p.question, body: p.text, created: p.created };
+  // Sećanje se menja samo ako je ovde dirano, da se ne izgubi ono koje je u međuvremenu stiglo preko linka.
+  if (!prev || (p.memoryPath ?? null) !== (prev.memoryPath ?? null)) r.audio_path = p.memoryPath ?? null;
   // Nove kolone se šalju samo kad trebaju, pa zvuk i tekst rade i pre nadogradnje baze.
   if (p.photoPath || prev?.photoPath) r.photo_path = p.photoPath ?? null;
-  if (p.memoryType === 'video' || prev?.memoryType === 'video') r.media_type = p.memoryType;
+  if ('audio_path' in r && (p.memoryType === 'video' || prev?.memoryType === 'video')) r.media_type = p.memoryType;
   return r;
 }
 
 export async function loadPages() {
   const rows = await all(() => sb.from('stories').select('*').order('created').order('id'));
-  return rows.map(r => ({
-    id: r.id, personId: r.person_id, question: r.question, text: r.body, created: r.created,
-    photoPath: r.photo_path ?? null, memoryPath: r.audio_path, memoryType: r.audio_path ? r.media_type ?? 'audio' : null,
-  }));
+  return rows.map(fromRow);
 }
+const fromRow = r => ({
+  id: r.id, personId: r.person_id, question: r.question, text: r.body, created: r.created,
+  photoPath: r.photo_path ?? null, memoryPath: r.audio_path, memoryType: r.audio_path ? r.media_type ?? 'audio' : null,
+});
 
 const bucket = () => sb.storage.from('audio');
 // Fajl bez strane je samo višak u prostoru, pa neuspelo brisanje ne prekida rad.
@@ -97,9 +102,15 @@ export async function savePage(p, prev) {
   try {
     const saved = await upload(p, sent);
     if (prev) {
-      const rows = ok(await sb.from('stories').update(toRow(saved, prev)).eq('tree_id', last.id).eq('id', p.id).select('id'));
-      if (!rows.length) throw new Error('page_gone');
-      await drop(pathsOf(prev).filter(x => !pathsOf(saved).includes(x)));
+      let q = sb.from('stories').update(toRow(saved, prev)).eq('tree_id', last.id).eq('id', p.id);
+      const adding = saved.memoryPath && !prev.memoryPath;
+      if (adding) q = q.is('audio_path', null); // ne prepisuj sećanje koje je upravo stiglo preko linka
+      const rows = ok(await q.select('*'));
+      if (!rows.length) throw new Error(adding ? 'memory_arrived' : 'page_gone');
+      const now = fromRow(rows[0]);
+      await drop(pathsOf(prev).filter(x => !pathsOf(now).includes(x)));
+      await followLink(now, prev);
+      return now;
     } else ok(await sb.from('stories').insert({ tree_id: last.id, id: p.id, ...toRow(saved) }));
     return saved;
   } catch (e) {
@@ -112,6 +123,44 @@ export async function deletePage(p) {
   ok(await sb.from('stories').delete().eq('tree_id', last.id).eq('id', p.id));
   await drop(pathsOf(p));
 }
+
+/* Linkovi za sećanje */
+let links = [];
+const DAYS = 30;
+const missing = e => ['PGRST205', '42P01'].includes(e.cause?.code); // baza još nema tabelu za linkove
+
+// Vraća iskorišćene linkove: { pageId, used } da bi se videlo šta je novo stiglo.
+export async function loadLinks() {
+  try { links = await all(() => sb.from('links').select('*').order('token')); }
+  catch (e) { if (!missing(e)) throw e; links = []; }
+  return links.filter(l => l.used_at).map(l => ({ pageId: l.story_id, used: Date.parse(l.used_at) }));
+}
+export function linkOf(p) {
+  const l = links.find(x => x.story_id === p.id && !x.used_at && Date.parse(x.expires_at) > Date.now());
+  return l && { url: new URL(`../secanje.html#${l.token}`, import.meta.url).href, until: new Date(l.expires_at) };
+}
+const linkPhoto = async p => (p.photoPath ? ok(await bucket().createSignedUrl(p.photoPath, DAYS * 86400)).signedUrl : null);
+
+export async function createLink(p) {
+  try {
+    await cancelLink(p);
+    const token = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18)))).replaceAll('+', '-').replaceAll('/', '_');
+    links.push(...ok(await sb.from('links').insert({ token, tree_id: last.id, story_id: p.id, photo_url: await linkPhoto(p) }).select('*')));
+  } catch (e) { throw missing(e) ? new Error('needs_upgrade') : e; }
+}
+export async function cancelLink(p) {
+  ok(await sb.from('links').delete().eq('tree_id', last.id).eq('story_id', p.id));
+  links = links.filter(l => l.story_id !== p.id);
+}
+// Posle izmene strane: nova slika ide i na link, a link se gasi ako je sećanje već tu.
+async function followLink(p, prev) {
+  if (!linkOf(p)) return;
+  try {
+    if (p.memoryPath) await cancelLink(p);
+    else if (p.photoPath !== prev.photoPath) ok(await sb.from('links').update({ photo_url: await linkPhoto(p) }).eq('tree_id', last.id).eq('story_id', p.id).select('token'));
+  } catch (e) { console.warn(e); }
+}
+
 export const blobOf = async (p, kind) => p[kind] ?? ok(await bucket().download(p[KINDS[kind]]));
 
 const signed = new Map();
