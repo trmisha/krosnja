@@ -12,6 +12,7 @@ GitHub: Settings → Pages → Deploy from a branch → `main`, `/ (root)`.
 
 - `js/config.js`: adresa i javni ključ Supabase projekta
 - `js/auth.js`: prijava, registracija i nova lozinka
+- `js/cloud.js`: podaci na nalogu, pozivnice i uloge (vlasnik, urednik, član)
 - `js/store.js`: čuvanje podataka, kopija i uvoz; bira između `js/cloud.js` (nalog) i `js/local.js` (pregledač)
 - `supabase/schema.sql`: tabele, pravila pristupa i prostor za snimke
 - `js/kin.js`: veze i nazivi srodstva
@@ -23,4 +24,4 @@ GitHub: Settings → Pages → Deploy from a branch → `main`, `/ (root)`.
 - `js/recorder.js`: snimanje glasa i videa
 - `js/album.js`: albumi: slika, tekst i sećanje (audio ili video)
 
-Podaci o porodici ne nalaze se u ovom repozitorijumu, već u Supabase bazi, gde svaki nalog vidi samo svoju krošnju. Dok `js/config.js` nije popunjen, čuvaju se samo u pregledaču.
+Podaci o porodici ne nalaze se u ovom repozitorijumu, već u Supabase bazi, gde krošnju vide samo njen vlasnik i članovi koje je pozvao. Dok `js/config.js` nije popunjen, čuvaju se samo u pregledaču.

@@ -35,29 +35,172 @@ create table if not exists public.stories (
 -- Album: slika uz stranu i vrsta sećanja ('audio' ili 'video', putanja je u audio_path).
 alter table public.stories add column if not exists photo_path text;
 alter table public.stories add column if not exists media_type text;
+-- Vrsta strane: 'album' (album osobe) ili 'about' (sećanje člana porodice o toj osobi).
+alter table public.stories add column if not exists kind text not null default 'album' check (kind in ('album', 'about'));
+alter table public.stories add column if not exists author uuid references auth.users (id) on delete set null;
+alter table public.stories add column if not exists author_person text;
 create index if not exists stories_person on public.stories (tree_id, person_id);
 
--- Pristup: svako vidi i menja samo svoju krošnju.
+-- Članovi porodice sa svojim nalogom. person_id je osoba u krošnji koja je taj član.
+-- 'member' gleda sve i dodaje svoja sećanja, 'editor' uz to uređuje stablo i albume.
+create table if not exists public.members (
+  tree_id   uuid not null references public.trees (id) on delete cascade,
+  user_id   uuid not null references auth.users (id) on delete cascade,
+  role      text not null default 'member' check (role in ('member', 'editor')),
+  person_id text not null,
+  email     text,
+  joined_at timestamptz not null default now(),
+  primary key (tree_id, user_id)
+);
+create index if not exists members_user on public.members (user_id);
+
+create table if not exists public.invites (
+  token      text primary key check (length(token) >= 20),
+  tree_id    uuid not null,
+  person_id  text not null,
+  role       text not null default 'member' check (role in ('member', 'editor')),
+  expires_at timestamptz not null default now() + interval '30 days',
+  used_at    timestamptz,
+  unique (tree_id, person_id),
+  foreign key (tree_id, person_id) references public.people (tree_id, id) on delete cascade
+);
+
+-- Krošnje u kojima prijavljeni nalog ima bar traženi pristup: 'member', 'editor' ili 'owner'.
+create or replace function public.my_trees(need text) returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select id from public.trees where owner = auth.uid()
+  union
+  select tree_id from public.members where user_id = auth.uid()
+    and (need = 'member' or (need = 'editor' and role = 'editor'))
+$$;
+-- Folderi sa fajlovima tih krošnji. Svi fajlovi jedne krošnje su u folderu njenog vlasnika.
+create or replace function public.my_folders(need text) returns setof text
+language sql stable security definer set search_path = ''
+as $$
+  select auth.uid()::text
+  union
+  select owner::text from public.trees where id in (select public.my_trees(need))
+$$;
+-- Osoba koja je prijavljeni nalog u datoj krošnji.
+create or replace function public.my_person(p_tree uuid) returns text
+language sql stable security definer set search_path = ''
+as $$
+  select coalesce(
+    (select me_id from public.trees where id = p_tree and owner = auth.uid()),
+    (select person_id from public.members where tree_id = p_tree and user_id = auth.uid()))
+$$;
+revoke all on function public.my_trees(text), public.my_folders(text), public.my_person(uuid) from public, anon;
+grant execute on function public.my_trees(text), public.my_folders(text), public.my_person(uuid) to authenticated;
+
 alter table public.trees   enable row level security;
 alter table public.people  enable row level security;
 alter table public.stories enable row level security;
+alter table public.members enable row level security;
+alter table public.invites enable row level security;
 
+-- Krošnja: vide je članovi, menjaju urednici, briše samo vlasnik.
 drop policy if exists trees_owner on public.trees;
-create policy trees_owner on public.trees for all to authenticated
-  using (owner = (select auth.uid())) with check (owner = (select auth.uid()));
+drop policy if exists trees_select on public.trees;
+create policy trees_select on public.trees for select to authenticated
+  using (owner = (select auth.uid()) or id in (select public.my_trees('member')));
+drop policy if exists trees_insert on public.trees;
+create policy trees_insert on public.trees for insert to authenticated with check (owner = (select auth.uid()));
+drop policy if exists trees_update on public.trees;
+create policy trees_update on public.trees for update to authenticated using (id in (select public.my_trees('editor')));
+drop policy if exists trees_delete on public.trees;
+create policy trees_delete on public.trees for delete to authenticated using (owner = (select auth.uid()));
 
 drop policy if exists people_owner on public.people;
-create policy people_owner on public.people for all to authenticated
-  using (tree_id in (select id from public.trees where owner = (select auth.uid())))
-  with check (tree_id in (select id from public.trees where owner = (select auth.uid())));
+drop policy if exists people_select on public.people;
+create policy people_select on public.people for select to authenticated using (tree_id in (select public.my_trees('member')));
+drop policy if exists people_insert on public.people;
+create policy people_insert on public.people for insert to authenticated with check (tree_id in (select public.my_trees('editor')));
+drop policy if exists people_update on public.people;
+create policy people_update on public.people for update to authenticated using (tree_id in (select public.my_trees('editor')));
+drop policy if exists people_delete on public.people;
+create policy people_delete on public.people for delete to authenticated using (tree_id in (select public.my_trees('editor')));
 
+-- Strane: album uređuju urednici i sama ta osoba. Sećanje o nekome uređuje samo ko ga je ispričao, a vlasnik može da ga obriše.
 drop policy if exists stories_owner on public.stories;
-create policy stories_owner on public.stories for all to authenticated
-  using (tree_id in (select id from public.trees where owner = (select auth.uid())))
-  with check (tree_id in (select id from public.trees where owner = (select auth.uid())));
+drop policy if exists stories_select on public.stories;
+create policy stories_select on public.stories for select to authenticated using (tree_id in (select public.my_trees('member')));
+drop policy if exists stories_insert on public.stories;
+create policy stories_insert on public.stories for insert to authenticated with check (
+  tree_id in (select public.my_trees('owner')) and author is null
+  or tree_id in (select public.my_trees('member')) and (
+    kind = 'album' and author is null and (tree_id in (select public.my_trees('editor')) or person_id = public.my_person(tree_id))
+    or kind = 'about' and author = (select auth.uid()) and author_person = public.my_person(tree_id)));
+drop policy if exists stories_update on public.stories;
+create policy stories_update on public.stories for update to authenticated using (
+  tree_id in (select public.my_trees('member')) and (
+    kind = 'album' and (tree_id in (select public.my_trees('editor')) or person_id = public.my_person(tree_id))
+    or kind = 'about' and author = (select auth.uid())));
+drop policy if exists stories_delete on public.stories;
+create policy stories_delete on public.stories for delete to authenticated using (
+  tree_id in (select public.my_trees('owner'))
+  or tree_id in (select public.my_trees('member')) and (
+    kind = 'album' and (tree_id in (select public.my_trees('editor')) or person_id = public.my_person(tree_id))
+    or kind = 'about' and author = (select auth.uid())));
 
-revoke all on public.trees, public.people, public.stories from anon;
-grant select, insert, update, delete on public.trees, public.people, public.stories to authenticated;
+-- Članove i pozive vodi vlasnik. Član vidi samo sebe i može da napusti krošnju.
+drop policy if exists members_select on public.members;
+create policy members_select on public.members for select to authenticated
+  using (user_id = (select auth.uid()) or tree_id in (select public.my_trees('owner')));
+drop policy if exists members_update on public.members;
+create policy members_update on public.members for update to authenticated using (tree_id in (select public.my_trees('owner')));
+drop policy if exists members_delete on public.members;
+create policy members_delete on public.members for delete to authenticated
+  using (user_id = (select auth.uid()) or tree_id in (select public.my_trees('owner')));
+drop policy if exists invites_owner on public.invites;
+create policy invites_owner on public.invites for all to authenticated
+  using (tree_id in (select public.my_trees('owner'))) with check (tree_id in (select public.my_trees('owner')));
+
+-- Ko je vlasnik, čije je sećanje i kojoj krošnji pripada ne može da se menja, zato su izmene dozvoljene po kolonama.
+revoke all on public.trees, public.people, public.stories, public.members, public.invites from anon, authenticated;
+grant select, insert, delete on public.trees, public.people, public.stories to authenticated;
+grant update (name, me_id, version, updated_at) on public.trees to authenticated;
+grant update (pos, data) on public.people to authenticated;
+grant update (question, body, audio_path, photo_path, media_type) on public.stories to authenticated;
+grant select, delete on public.members to authenticated;
+grant update (role) on public.members to authenticated;
+grant select, insert, delete on public.invites to authenticated;
+
+-- Šta piše na pozivnici, za onoga ko ima link.
+create or replace function public.get_invite(p_token text) returns jsonb
+language sql stable security definer set search_path = ''
+as $$
+  select case
+    when i.used_at is not null then jsonb_build_object('state', 'used')
+    when i.expires_at < now() then jsonb_build_object('state', 'expired')
+    else jsonb_build_object('state', 'open', 'tree', t.name, 'from', me.data->>'first', 'person', who.data->>'first')
+  end
+  from public.invites i
+  join public.trees t on t.id = i.tree_id
+  join public.people who on who.tree_id = i.tree_id and who.id = i.person_id
+  left join public.people me on me.tree_id = t.id and me.id = t.me_id
+  where i.token = p_token
+$$;
+
+-- Prihvata pozivnicu i vraća oznaku krošnje. Pozivnica važi jednom.
+create or replace function public.accept_invite(p_token text) returns uuid
+language plpgsql security definer set search_path = ''
+as $$
+declare i public.invites;
+begin
+  if auth.uid() is null then raise exception 'not_signed_in'; end if;
+  select * into i from public.invites where token = p_token and used_at is null and expires_at > now() for update;
+  if i.token is null then raise exception 'invite_closed'; end if;
+  if exists (select 1 from public.trees where id = i.tree_id and owner = auth.uid()) then raise exception 'own_tree'; end if;
+  insert into public.members (tree_id, user_id, role, person_id, email)
+    values (i.tree_id, auth.uid(), i.role, i.person_id, (select email from auth.users where id = auth.uid()))
+    on conflict (tree_id, user_id) do update set role = excluded.role, person_id = excluded.person_id;
+  update public.invites set used_at = now() where token = p_token;
+  return i.tree_id;
+end $$;
+revoke all on function public.get_invite(text), public.accept_invite(text) from public, anon;
+grant execute on function public.get_invite(text) to anon, authenticated;
+grant execute on function public.accept_invite(text) to authenticated;
 
 -- Čuva izmene krošnje odjednom: ili uspe sve ili ništa.
 -- p_version je verzija koju je pregledač poslednju video (0 za novu krošnju).
@@ -70,6 +213,9 @@ language plpgsql security invoker set search_path = ''
 as $$
 declare v int;
 begin
+  if p_stories is not null and p_version > 0 and p_tree not in (select public.my_trees('owner')) then
+    raise exception 'owner_only';
+  end if;
   if p_version = 0 then
     insert into public.trees (id, name, me_id) values (p_tree, p_name, p_me) returning version into v;
   else
@@ -86,8 +232,9 @@ begin
   delete from public.people where tree_id = p_tree and id = any (p_delete);
 
   if p_stories is not null then
-    insert into public.stories (tree_id, id, person_id, question, body, audio_path, photo_path, media_type, created)
-      select p_tree, x->>'id', x->>'person_id', x->>'question', x->>'body', x->>'audio_path', x->>'photo_path', x->>'media_type', (x->>'created')::bigint
+    insert into public.stories (tree_id, id, person_id, question, body, audio_path, photo_path, media_type, created, kind, author_person)
+      select p_tree, x->>'id', x->>'person_id', x->>'question', x->>'body', x->>'audio_path', x->>'photo_path', x->>'media_type', (x->>'created')::bigint,
+        coalesce(x->>'kind', 'album'), x->>'author_person'
       from jsonb_array_elements(p_stories) x;
   end if;
   return v;
@@ -95,20 +242,22 @@ end $$;
 revoke all on function public.save_tree(uuid, text, text, int, jsonb, text[], jsonb) from public, anon;
 grant execute on function public.save_tree(uuid, text, text, int, jsonb, text[], jsonb) to authenticated;
 
--- Slike i snimci: privatan prostor, svako ima folder sa oznakom svog naloga.
+-- Slike i snimci: privatan prostor. Fajlovi krošnje su u folderu sa oznakom njenog vlasnika.
 insert into storage.buckets (id, name, public, file_size_limit)
   values ('audio', 'audio', false, 52428800)
   on conflict (id) do update set public = false;
 
 drop policy if exists krosnja_audio_select on storage.objects;
 create policy krosnja_audio_select on storage.objects for select to authenticated
-  using (bucket_id = 'audio' and (storage.foldername(name))[1] = (select auth.uid())::text);
+  using (bucket_id = 'audio' and (storage.foldername(name))[1] in (select public.my_folders('member')));
 drop policy if exists krosnja_audio_insert on storage.objects;
 create policy krosnja_audio_insert on storage.objects for insert to authenticated
-  with check (bucket_id = 'audio' and (storage.foldername(name))[1] = (select auth.uid())::text);
+  with check (bucket_id = 'audio' and (storage.foldername(name))[1] in (select public.my_folders('member')));
+-- Član briše samo fajlove koje je sam poslao.
 drop policy if exists krosnja_audio_delete on storage.objects;
 create policy krosnja_audio_delete on storage.objects for delete to authenticated
-  using (bucket_id = 'audio' and (storage.foldername(name))[1] = (select auth.uid())::text);
+  using (bucket_id = 'audio' and ((storage.foldername(name))[1] in (select public.my_folders('editor'))
+    or owner_id = (select auth.uid())::text and (storage.foldername(name))[1] in (select public.my_folders('member'))));
 
 -- Link za sećanje: neko bez naloga vidi jednu stranu i pošalje svoj snimak.
 -- Ko ima link, ne može da vidi ništa drugo. Link važi 30 dana i koristi se jednom.

@@ -33,26 +33,52 @@ async function all(query) {
 }
 
 const row = (p, pos) => ({ id: p.id, pos, data: p });
-const remember = (id, version, people) => { last = { id, version, people: new Map(people.map((p, i) => [p.id, JSON.stringify(row(p, i))])) }; };
+// last: { id, version, owner, me, people }, gde je `me` osoba vlasnika, a `owner` nalog u čijem su folderu fajlovi.
+const remember = (t, people) => { last = { ...t, people: new Map(people.map((p, i) => [p.id, JSON.stringify(row(p, i))])) }; };
+const folder = () => last?.owner ?? uid;
+
+/* Pristup */
+let mine = { role: 'owner', person: null, trees: [], members: [] };
+const PICK = () => `krosnja-izbor-${uid}`;
+export const access = () => ({ ...mine, uid, ownerPerson: last?.me, treeId: last?.id });
+export const pickTree = id => localStorage.setItem(PICK(), id);
+
+async function membersOf(treeId) {
+  try { return ok(await sb.from('members').select('*').eq('tree_id', treeId).order('joined_at')); }
+  catch (e) { if (missing(e)) return []; throw e; } // baza još nema članove
+}
 
 export async function loadTree() {
-  const t = ok(await sb.from('trees').select('id,name,me_id,version').eq('owner', uid).maybeSingle());
-  if (!t) { last = null; return undefined; }
-  const people = (await all(() => sb.from('people').select('data').eq('tree_id', t.id).order('pos').order('id'))).map(r => r.data);
-  remember(t.id, t.version, people);
-  return { name: t.name, meId: t.me_id, people };
+  const trees = ok(await sb.from('trees').select('id,owner,name,me_id,version').order('id'));
+  const pick = localStorage.getItem(PICK());
+  const t = trees.find(x => x.id === pick) ?? trees.find(x => x.owner === uid) ?? trees[0];
+  if (!t) { last = null; mine = { role: 'owner', person: null, trees: [], members: [] }; return undefined; }
+  const [rows, members] = await Promise.all([
+    all(() => sb.from('people').select('data').eq('tree_id', t.id).order('pos').order('id')), membersOf(t.id)]);
+  const people = rows.map(r => r.data), own = t.owner === uid, seat = members.find(m => m.user_id === uid);
+  remember({ id: t.id, version: t.version, owner: t.owner, me: t.me_id }, people);
+  // Član vidi krošnju iz svog ugla: on je „ti“.
+  const me = !own && people.some(p => p.id === seat?.person_id) ? seat.person_id : t.me_id;
+  mine = {
+    role: own ? 'owner' : seat?.role ?? 'member', person: own ? t.me_id : seat?.person_id ?? null,
+    trees: trees.map(x => ({ id: x.id, name: x.name })), members: own ? members : [],
+  };
+  return { name: t.name, meId: me, people };
 }
 
 // Šalju se samo osobe koje su se promenile.
 async function push(tree, pages = null) {
   const id = last?.id ?? crypto.randomUUID(), before = last?.people ?? new Map();
+  // Kod izmene stabla `meId` je onaj ko gleda, a u bazi ostaje osoba vlasnika.
+  const me = pages || !last ? tree.meId : last.me;
   const rows = tree.people.map(row), now = new Set(tree.people.map(p => p.id));
   const version = ok(await sb.rpc('save_tree', {
-    p_tree: id, p_name: tree.name, p_me: tree.meId, p_version: last?.version ?? 0,
+    p_tree: id, p_name: tree.name, p_me: me, p_version: last?.version ?? 0,
     p_people: rows.filter(r => before.get(r.id) !== JSON.stringify(r)),
     p_delete: [...before.keys()].filter(x => !now.has(x)), p_stories: pages,
   }));
-  remember(id, version, tree.people);
+  remember({ id, version, owner: folder(), me }, tree.people);
+  if (!mine.trees.some(t => t.id === id)) mine = { ...mine, person: me, trees: [...mine.trees, { id, name: tree.name }] };
 }
 export const saveTree = tree => push(tree);
 
@@ -60,7 +86,9 @@ export const saveTree = tree => push(tree);
 const KINDS = { photo: 'photoPath', memory: 'memoryPath' };
 
 function toRow(p, prev) {
-  const r = { person_id: p.personId, question: p.question, body: p.text, created: p.created };
+  const r = { question: p.question, body: p.text };
+  if (!prev) Object.assign(r, { person_id: p.personId, created: p.created });
+  if (!prev && p.kind === 'about') Object.assign(r, { kind: 'about', author_person: p.authorPerson, ...(p.author && { author: p.author }) });
   // Sećanje se menja samo ako je ovde dirano, da se ne izgubi ono koje je u međuvremenu stiglo preko linka.
   if (!prev || (p.memoryPath ?? null) !== (prev.memoryPath ?? null)) r.audio_path = p.memoryPath ?? null;
   // Nove kolone se šalju samo kad trebaju, pa zvuk i tekst rade i pre nadogradnje baze.
@@ -70,11 +98,13 @@ function toRow(p, prev) {
 }
 
 export async function loadPages() {
-  const rows = await all(() => sb.from('stories').select('*').order('created').order('id'));
+  if (!last) return [];
+  const rows = await all(() => sb.from('stories').select('*').eq('tree_id', last.id).order('created').order('id'));
   return rows.map(fromRow);
 }
 const fromRow = r => ({
-  id: r.id, personId: r.person_id, question: r.question, text: r.body, created: r.created,
+  id: r.id, kind: r.kind ?? 'album', author: r.author ?? null, authorPerson: r.author_person ?? null,
+  personId: r.person_id, question: r.question, text: r.body, created: r.created,
   photoPath: r.photo_path ?? null, memoryPath: r.audio_path, memoryType: r.audio_path ? r.media_type ?? 'audio' : null,
 });
 
@@ -118,9 +148,12 @@ export async function savePage(p, prev) {
   }
 }
 export async function deletePage(p) {
-  ok(await sb.from('stories').delete().eq('tree_id', last.id).eq('id', p.id));
+  const rows = ok(await sb.from('stories').delete().eq('tree_id', last.id).eq('id', p.id).select('id'));
+  if (!rows.length) throw new Error('page_gone');
   await drop(pathsOf(p));
 }
+// Strane obrisane zajedno sa osobom: baza ih briše sama, ovde se sklanjaju fajlovi.
+export const forgetPages = pages => drop(pages.flatMap(pathsOf));
 
 /* Linkovi za sećanje */
 let links = [];
@@ -129,7 +162,8 @@ const missing = e => ['PGRST205', '42P01'].includes(e.cause?.code); // baza još
 
 // Vraća iskorišćene linkove: { pageId, used } da bi se videlo šta je novo stiglo.
 export async function loadLinks() {
-  try { links = await all(() => sb.from('links').select('*').order('token')); }
+  if (!last || mine.role !== 'owner') return (links = []);
+  try { links = await all(() => sb.from('links').select('*').eq('tree_id', last.id).order('token')); }
   catch (e) { if (!missing(e)) throw e; links = []; }
   return links.filter(l => l.used_at).map(l => ({ pageId: l.story_id, used: Date.parse(l.used_at) }));
 }
@@ -139,11 +173,11 @@ export function linkOf(p) {
 }
 const linkPhoto = async p => (p.photoPath ? ok(await bucket().createSignedUrl(p.photoPath, DAYS * 86400)).signedUrl : null);
 
+const newToken = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18)))).replaceAll('+', '-').replaceAll('/', '_');
 export async function createLink(p) {
   try {
     await cancelLink(p);
-    const token = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18)))).replaceAll('+', '-').replaceAll('/', '_');
-    links.push(...ok(await sb.from('links').insert({ token, tree_id: last.id, story_id: p.id, photo_url: await linkPhoto(p) }).select('*')));
+    links.push(...ok(await sb.from('links').insert({ token: newToken(), tree_id: last.id, story_id: p.id, photo_url: await linkPhoto(p) }).select('*')));
   } catch (e) { throw missing(e) ? new Error('needs_upgrade') : e; }
 }
 export async function cancelLink(p) {
@@ -161,9 +195,36 @@ async function followLink(p, prev) {
 
 export const blobOf = async (p, kind) => p[kind] ?? ok(await bucket().download(p[KINDS[kind]]));
 
+/* Pozivnice i članovi (samo vlasnik) */
+export async function inviteFor(personId) {
+  let rows;
+  try { rows = ok(await sb.from('invites').select('*').eq('tree_id', last.id).eq('person_id', personId)); }
+  catch (e) { throw missing(e) ? new Error('needs_upgrade') : e; }
+  const i = rows.find(x => !x.used_at && Date.parse(x.expires_at) > Date.now());
+  return i && { role: i.role, until: new Date(i.expires_at), url: new URL(`../#pozivnica=${i.token}`, import.meta.url).href };
+}
+export async function createInvite(personId, role) {
+  await cancelInvite(personId);
+  ok(await sb.from('invites').insert({ token: newToken(), tree_id: last.id, person_id: personId, role }));
+}
+export async function cancelInvite(personId) {
+  ok(await sb.from('invites').delete().eq('tree_id', last.id).eq('person_id', personId));
+}
+export async function refreshMembers() { mine = { ...mine, members: await membersOf(last.id) }; }
+export async function setRole(userId, role) {
+  ok(await sb.from('members').update({ role }).eq('tree_id', last.id).eq('user_id', userId));
+  await refreshMembers();
+}
+export async function removeMember(userId) {
+  ok(await sb.from('members').delete().eq('tree_id', last.id).eq('user_id', userId));
+  if (userId !== uid) await refreshMembers();
+}
+export async function readInvite(token) { return ok(await (await client()).rpc('get_invite', { p_token: token })); }
+export async function acceptInvite(token) { pickTree(ok(await sb.rpc('accept_invite', { p_token: token }))); }
+
 // Cele slike osoba: u podacima osobe stoji samo putanja (`full`).
 async function send(blob, sent) {
-  const path = `${uid}/${crypto.randomUUID()}`;
+  const path = `${folder()}/${crypto.randomUUID()}`;
   ok(await bucket().upload(path, blob, { contentType: blob.type || 'application/octet-stream', upsert: false }));
   sent?.push(path);
   return path;
@@ -185,14 +246,14 @@ async function signedUrl(path) {
 
 // Fajlovi se šalju prvi, pa se cela krošnja menja u jednoj transakciji. Ako nešto zapne, staro ostaje.
 export async function replaceAll(tree, pages) {
-  if (pages.some(p => p.photo || p.memoryType === 'video')) {
-    const { error } = await sb.from('stories').select('photo_path').limit(1);
+  if (pages.some(p => p.photo || p.memoryType === 'video' || p.kind === 'about')) {
+    const { error } = await sb.from('stories').select('photo_path,kind').limit(1);
     if (error) throw error.code === '42703' ? new Error('needs_upgrade') : new Error(error.message);
   }
   const old = last ? [...(await loadPages()).flatMap(pathsOf), ...(await loadTree()).people.map(p => p.full).filter(Boolean)] : [];
   const sent = [], rows = [], people = [];
   try {
-    for (const p of pages) rows.push({ id: p.id, ...toRow(await upload(p, sent)) });
+    for (const p of pages) rows.push({ id: p.id, ...toRow(await upload({ ...p, author: null }, sent)) });
     // Ovde `full` kod osoba nosi samu sliku, ne putanju.
     for (const p of tree.people) people.push(p.full ? { ...p, full: await send(p.full, sent) } : p);
     await push({ ...tree, people }, rows);

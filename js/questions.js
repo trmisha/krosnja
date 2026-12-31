@@ -28,3 +28,12 @@ export const FOR_GONE = [
   'Šta nosiš u sebi od ove osobe?',
   'Šta bi danas voleo ili volela da kažeš ovoj osobi?',
 ];
+// Ideje za sećanje koje član porodice ostavlja o nekome.
+export const ABOUT_PERSON = [
+  'Po čemu ovu osobu poznaješ bolje od svih drugih?',
+  'Koji trenutak sa ovom osobom nikad nećeš zaboraviti?',
+  'Šta si od ove osobe naučio ili naučila?',
+  'Kako bi ovu osobu opisao ili opisala nekome ko je nikad nije sreo?',
+  'Čime te ova osoba uvek nasmeje?',
+  'Šta ovoj osobi nikad nisi rekao ili rekla, a voleo ili volela bi?',
+];

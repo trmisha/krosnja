@@ -26,7 +26,8 @@ const ERRORS = {
 const explain = e => ERRORS[e.code] ?? 'Nije uspelo. Proveri internet vezu, pa pokušaj ponovo.';
 
 // Vraća email prijavljene osobe. Ako niko nije prijavljen, prikazuje ekran i čeka prijavu.
-export async function signIn(toast) {
+// `invite` je sadržaj pozivnice sa kojom je osoba došla, ako je ima.
+export async function signIn(toast, invite) {
   const hash = new URLSearchParams(location.hash.slice(1));
   const recovery = hash.get('type') === 'recovery';
   const sb = await client();
@@ -36,11 +37,11 @@ export async function signIn(toast) {
     history.replaceState(null, '', home());
     toast('Link je istekao ili je već iskorišćen. Zatraži novi.');
   }
-  const user = session && !recovery ? session.user : await form(sb, session ? 'reset' : 'in', toast);
+  const user = session && !recovery ? session.user : await form(sb, session ? 'reset' : invite ? 'up' : 'in', toast, invite);
   setUser(user.id);
   // Odjava, i u drugom tabu, vraća na ekran za prijavu.
   sb.auth.onAuthStateChange(event => { if (event === 'SIGNED_OUT') location.reload(); });
-  return user.email;
+  return { email: user.email, returning: !!session };
 }
 
 export async function signOut() {
@@ -48,11 +49,12 @@ export async function signOut() {
   if (error) throw error;
 }
 
-function form(sb, mode, toast) {
+function form(sb, mode, toast, invite) {
   const f = $('#auth-form'), btn = f.querySelector('button'), pass = f.elements.password, email = f.elements.email;
   const show = m => {
     mode = m;
-    $('#auth-text').textContent = MODES[m].text;
+    $('#auth-text').textContent = invite && m !== 'forgot' && m !== 'reset'
+      ? `${invite.from ?? 'Tvoja porodica'} te poziva u krošnju „${invite.tree}“. ${m === 'up' ? 'Izaberi email i lozinku da se pridružiš.' : 'Prijavi se da se pridružiš.'}` : MODES[m].text;
     btn.textContent = MODES[m].button;
     $('#auth-email').hidden = email.disabled = m === 'reset';
     $('#auth-pass').hidden = pass.disabled = m === 'forgot';

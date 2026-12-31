@@ -16,3 +16,18 @@ export function years(p) {
   if (p.deceased || p.death) return p.birth || p.death ? `${p.birth || '?'}–${p.death || '?'}` : '';
   return p.birth ? `${p.birth}.` : '';
 }
+
+// Link sa dugmadima za slanje. `cls` je izgled dugmeta na toj podlozi.
+export function shareBox({ url, message, label, cls, toast }) {
+  const field = h('input', { value: url, readonly: true, 'aria-label': label, onclick: e => e.target.select() });
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(message); toast('Poruka sa linkom je kopirana. Nalepi je u razgovor.'); }
+    catch { field.focus(); field.select(); toast('Link je označen. Kopiraj ga, pa nalepi u razgovor.'); }
+  };
+  const text = encodeURIComponent(message);
+  return [field, h('div', { class: 'tools' },
+    navigator.share && h('button', { type: 'button', class: cls, onclick: () => navigator.share({ text: message }).catch(() => {}) }, 'Podeli'),
+    h('button', { type: 'button', class: cls, onclick: copy }, 'Kopiraj poruku'),
+    h('a', { class: cls, href: `viber://forward?text=${text}` }, 'Viber'),
+    h('a', { class: cls, href: `https://wa.me/?text=${text}`, target: '_blank', rel: 'noopener' }, 'WhatsApp'))];
+}

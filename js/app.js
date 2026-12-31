@@ -2,7 +2,7 @@ import * as store from './store.js';
 import { signIn, signOut } from './auth.js';
 import { index, childrenOf, siblingsOf, pathsFrom, kinship, sideOf, SIDE } from './kin.js';
 import { TreeView } from './view.js';
-import { h, fullName, years, initials } from './ui.js';
+import { h, shareBox, fullName, years, initials } from './ui.js';
 import { resize, cropper, showPhoto } from './photo.js';
 import { createAlbum, thumbs } from './album.js';
 
@@ -34,7 +34,7 @@ async function guard(work) {
   }
 }
 
-const pagesOf = id => pages.filter(p => p.personId === id).sort((a, b) => a.created - b.created);
+const pagesOf = (id, kind) => pages.filter(p => p.personId === id && (!kind || p.kind === kind)).sort((a, b) => a.created - b.created);
 
 function refresh() {
   byId = index(tree.people); paths = pathsFrom(tree.people, tree.meId);
@@ -52,7 +52,7 @@ async function commit(change) {
   try { change(next); await store.saveTree(next); } catch (e) {
     if (e.message !== 'tree_conflict') return guard(() => { throw e; });
     // Neko je na drugom uređaju sačuvao noviju verziju. Forma ostaje otvorena da se unos ne izgubi.
-    if (await guard(async () => { [tree, pages] = await Promise.all([store.loadTree(), store.loadPages()]); })) {
+    if (await guard(async () => { tree = await store.loadTree(); pages = await store.loadPages(); })) {
       refresh(); toast('Krošnja je u međuvremenu izmenjena na drugom uređaju. Učitana je nova verzija, pa sačuvaj ponovo.');
     }
     return false;
@@ -83,8 +83,20 @@ function closePanel() {
 const back = (title, id) => h('header', { class: 'phead' },
   h('button', { type: 'button', class: 'link', onclick: () => openPerson(id, false) }, '← Nazad'), h('h2', {}, title));
 
+const isOwner = () => store.access().role === 'owner';
+const canEditTree = () => store.access().role !== 'member';
+const canEditAlbum = id => canEditTree() || store.access().person === id;
+
 const album = createAlbum({
   toast, guard, pagesOf, person: id => byId.get(id),
+  me: () => ({ author: store.access().uid, authorPerson: store.access().person ?? tree.meId }),
+  can: {
+    // Album uređuju vlasnik, urednici i sama osoba. Sećanje o nekome menja samo ko ga je ispričao.
+    add: (id, kind) => kind === 'about' || canEditAlbum(id),
+    edit: p => (p.kind === 'about' ? p.author === store.access().uid : canEditAlbum(p.personId)),
+    remove: p => (p.kind === 'about' ? p.author === store.access().uid || isOwner() : canEditAlbum(p.personId)),
+    get link() { return isOwner(); },
+  },
   saved: p => { pages = [...pages.filter(x => x.id !== p.id), p]; refresh(); openPerson(p.personId, false); },
   removed: p => { pages = pages.filter(x => x.id !== p.id); refresh(); openPerson(p.personId, false); },
 });
@@ -92,7 +104,7 @@ const album = createAlbum({
 function openPerson(id, move = true) {
   const p = byId.get(id); if (!p) return;
   selected = id; view.select(id);
-  const mine = pagesOf(id);
+  const mine = pagesOf(id, 'album'), voices = pagesOf(id, 'about'), self = id === tree.meId;
   const has = g => p.parents.some(x => byId.get(x)?.gender === g);
   const relatives = [];
   if (p.parents.length < 2) {
@@ -108,15 +120,19 @@ function openPerson(id, move = true) {
         : h('div', { class: 'portrait' }, initials(p)),
       h('div', {}, h('h2', {}, fullName(p)), h('p', {}, [id === tree.meId ? 'to si ti' : kin(id), years(p), p.place].filter(Boolean).join(', '))),
       h('button', { type: 'button', class: 'x', 'aria-label': 'Zatvori', onclick: closePanel }, '×')),
-    h('div', { class: 'row' },
+    canEditTree() && h('div', { class: 'row' },
       h('button', { type: 'button', class: 'link', onclick: () => editPerson(id) }, 'Izmeni podatke'),
       id !== tree.meId && h('button', { type: 'button', class: 'link danger', onclick: () => removePerson(id) }, 'Ukloni')),
     h('section', {}, h('h3', {}, mine.length ? `Album (${mine.length})` : 'Album'),
-      mine.length ? thumbs(mine, p => album.open(id, p.id)) : h('p', { class: 'quiet' }, 'Album je prazan. Dodaj sliku, napiši šta je na njoj i snimi sećanje.'),
-      h('button', { type: 'button', class: 'primary', onclick: () => album.open(id, null) }, 'Dodaj stranu')),
-    h('section', {}, h('h3', {}, 'Dodaj u porodicu'),
+      mine.length ? thumbs(mine, p => album.open(id, p.id)) : h('p', { class: 'quiet' }, canEditAlbum(id) ? 'Album je prazan. Dodaj sliku, napiši šta je na njoj i snimi sećanje.' : 'Album je još prazan.'),
+      canEditAlbum(id) && h('button', { type: 'button', class: 'primary', onclick: () => album.open(id, null) }, 'Dodaj stranu')),
+    h('section', {}, h('h3', {}, `${self ? 'Porodica o tebi' : 'Porodica o osobi'}${voices.length ? ` (${voices.length})` : ''}`),
+      voices.length ? voices.map(voiceCard) : h('p', { class: 'quiet' }, self ? 'Ovde stiže ono što drugi ispričaju o tebi.' : 'Još niko nije ispričao sećanje. Možeš da budeš prvi glas.'),
+      !self && h('button', { type: 'button', class: 'primary', onclick: () => album.open(id, null, 'about') }, 'Dodaj svoje sećanje')),
+    canEditTree() && h('section', {}, h('h3', {}, 'Dodaj u porodicu'),
       h('div', { class: 'chips' }, relatives.map(([label, rel, g]) =>
-        h('button', { type: 'button', class: 'chip', onclick: () => addRelative(id, rel, g, label) }, `+ ${label}`)))));
+        h('button', { type: 'button', class: 'chip', onclick: () => addRelative(id, rel, g, label) }, `+ ${label}`)))),
+    store.online && isOwner() && !self && !p.deceased && accessSection(p));
   if (move) view.focus(id);
 }
 
@@ -239,6 +255,45 @@ function addRelative(id, rel, gender, label) {
   if (!isNarrow()) $('#panel input[name=first]').focus({ preventScroll: true });
 }
 
+// Ko je ispričao i početak priče. Klik otvara celo sećanje.
+function voiceCard(v) {
+  const a = byId.get(v.authorPerson), what = v.memoryPath || v.memory ? (v.memoryType === 'video' ? 'video' : 'glas') : null;
+  return h('button', { type: 'button', class: 'voice', onclick: () => album.open(v.personId, v.id, 'about') },
+    h('span', { class: 'portrait' }, a?.photo ? h('img', { src: a.photo, alt: '' }) : a ? initials(a) : '?'),
+    h('span', {}, h('strong', {}, a ? fullName(a) : 'Član porodice'), h('span', { class: 'snip' }, v.question || v.text || 'Sećanje'), what && h('small', {}, what === 'video' ? 'Video snimak' : 'Glasovni snimak')));
+}
+
+const ROLES = { member: 'Gleda i dodaje sećanja', editor: 'Uređuje i stablo i albume' };
+const roleSelect = (value, onchange) => h('select', { 'aria-label': 'Šta sme', onchange }, Object.entries(ROLES).map(([v, t]) => h('option', { value: v, selected: v === value }, t)));
+
+// Poziv porodici: nalog se vezuje za ovu osobu u krošnji.
+function accessSection(p) {
+  const el = h('section', { class: 'access' }), name = p.first || 'ovu osobu';
+  const act = async (btn, work) => { btn.disabled = true; if (await guard(work)) await draw(); btn.disabled = false; };
+  async function draw() {
+    const m = store.access().members.find(x => x.person_id === p.id);
+    if (m) {
+      return el.replaceChildren(h('h3', {}, 'Nalog'), h('p', { class: 'quiet' }, `${name} ima pristup krošnji (${m.email}).`),
+        roleSelect(m.role, e => guard(() => store.setRole(m.user_id, e.target.value)).then(ok => { if (ok) toast('Pristup je promenjen.'); else draw(); })),
+        h('button', { type: 'button', class: 'link danger', onclick: e => confirm(`Ukinuti pristup za: ${fullName(p)}? Sećanja ostaju u krošnji.`) && act(e.target, () => store.removeMember(m.user_id)) }, 'Ukini pristup'));
+    }
+    const start = h('button', { type: 'button', class: 'chip', onclick: e => act(e.target, async () => { await store.refreshMembers(); invite = await store.inviteFor(p.id); shown = true; }) }, `Pozovi u krošnju`);
+    if (!shown) return el.replaceChildren(h('h3', {}, 'Nalog'), h('p', { class: 'quiet' }, 'Sa svojim nalogom može da gleda krošnju i dodaje svoja sećanja.'), start);
+    if (invite) {
+      return el.replaceChildren(h('h3', {}, 'Nalog'),
+        h('p', { class: 'quiet' }, `Pozivnica važi do ${invite.until.toLocaleDateString('sr-Latn-RS')}, za jednu osobu. ${ROLES[invite.role]}. Pošalji je samo osobi kojoj je namenjena.`),
+        ...shareBox({ url: invite.url, message: `Pridruži se našoj porodičnoj krošnji „${tree.name}“. Otvori link i napravi nalog: ${invite.url}`, label: 'Pozivnica', cls: 'chip', toast }),
+        h('button', { type: 'button', class: 'link danger', onclick: e => act(e.target, async () => { await store.cancelInvite(p.id); invite = null; }) }, 'Poništi pozivnicu'));
+    }
+    const role = roleSelect('member');
+    el.replaceChildren(h('h3', {}, 'Nalog'), h('label', {}, 'Šta sme', role),
+      h('button', { type: 'button', class: 'primary', onclick: e => act(e.target, async () => { await store.createInvite(p.id, role.value); invite = await store.inviteFor(p.id); }) }, 'Napravi pozivnicu'));
+  }
+  let shown = false, invite = null;
+  draw();
+  return el;
+}
+
 async function removePerson(id) {
   const p = byId.get(id);
   const rest = tree.people.filter(x => x.id !== id).map(x => ({ ...x, parents: x.parents.filter(y => y !== id), partners: x.partners.filter(y => y !== id) }));
@@ -246,11 +301,16 @@ async function removePerson(id) {
     toast('Preko ove osobe su povezani drugi članovi. Prvo ukloni njih ili samo izmeni podatke.');
     return;
   }
+  if (id === store.access().ownerPerson || store.access().members.some(m => m.person_id === id)) {
+    toast('Ova osoba ima nalog u krošnji, pa ne može da se ukloni.');
+    return;
+  }
   const own = pagesOf(id);
-  if (!confirm(`Ukloniti osobu ${fullName(p)}${own.length ? ` i ceo njen album (strana: ${own.length})` : ''}? Ovo ne može da se vrati.`)) return;
-  if (!await guard(async () => { for (const p of own) await store.deletePage(p); })) return;
+  if (!confirm(`Ukloniti osobu ${fullName(p)}${own.length ? `, ceo njen album i sećanja o njoj (ukupno: ${own.length})` : ''}? Ovo ne može da se vrati.`)) return;
+  const kept = pages;
   pages = pages.filter(p => p.personId !== id);
-  if (!await commit(t => { t.people = rest; })) return;
+  if (!await commit(t => { t.people = rest; })) { pages = kept; return; }
+  store.forgetPages(own).catch(e => console.warn(e));
   closePanel();
   if (p.full) store.dropPhoto(p.full).catch(e => console.warn(e));
 }
@@ -261,7 +321,7 @@ async function begin() {
   document.body.classList.add('in');
   $('#welcome').hidden = true; $('#stage').inert = false;
   document.querySelectorAll('.chrome').forEach(e => { e.hidden = false; });
-  refresh(); view.fit();
+  refresh(); showAccess(); view.fit();
 }
 
 $('#start').addEventListener('submit', async e => {
@@ -309,14 +369,49 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && !document.querySele
 
 view = new TreeView({ canvas: $('#sky'), layer: $('#people'), stage: $('#stage'), onSelect: openPerson });
 
+// Pozivnica ostaje zapamćena dok se nalog pravi, čak i ako se strana ponovo otvori.
+const INVITE = 'krosnja-pozivnica';
+const forgetInvite = () => localStorage.removeItem(INVITE);
+function inviteToken() {
+  const t = new URLSearchParams(location.hash.slice(1)).get('pozivnica');
+  if (t) { localStorage.setItem(INVITE, t); history.replaceState(null, '', location.pathname); }
+  return localStorage.getItem(INVITE);
+}
+async function join(token, invite, returning, email) {
+  if (returning && !confirm(`Prijavljen je nalog ${email}. Pridružiti ga krošnji „${invite.tree}“ kao: ${invite.person}?`)) return forgetInvite();
+  try { await store.acceptInvite(token); toast(`Dobro nam došli u krošnju „${invite.tree}“!`); }
+  catch (e) {
+    if (!['own_tree', 'invite_closed'].includes(e.message)) throw e;
+    toast(e.message === 'own_tree' ? 'Ovo je tvoja krošnja. Pozivnicu pošalji osobi kojoj je namenjena.' : 'Pozivnica više ne važi. Zatraži novu.');
+  }
+  forgetInvite();
+}
+addEventListener('hashchange', () => { if (location.hash.startsWith('#pozivnica=')) location.reload(); });
+
+function showAccess() {
+  const a = store.access();
+  $('#where').textContent = !store.online ? 'Krošnja se čuva samo u ovom pregledaču. Povremeno sačuvaj kopiju.'
+    : a.role === 'owner' ? 'Krošnja je na tvom nalogu. Vide je samo oni koje pozoveš.' : `Ovo je zajednička krošnja. ${ROLES[a.role]}.`;
+  $('#restore').hidden = a.role !== 'owner';
+  $('#trees').replaceChildren(...(a.trees.length > 1 ? a.trees.filter(t => t.id !== a.treeId).map(t =>
+    h('button', { type: 'button', class: 'link', onclick: () => { store.pickTree(t.id); location.reload(); } }, `Otvori: ${t.name}`)) : []));
+}
+
 async function boot() {
   $('#failed').hidden = true;
   if (store.online) {
-    const email = await signIn(toast);
+    const token = inviteToken(), invite = token && await store.readInvite(token);
+    if (token && invite?.state !== 'open') {
+      forgetInvite();
+      toast(invite?.state === 'used' ? 'Pozivnica je već iskorišćena. Ako je tvoja, samo se prijavi.' : 'Pozivnica više ne važi. Zatraži novu.');
+    }
+    const open = invite?.state === 'open' && invite;
+    const { email, returning } = await signIn(toast, open);
+    if (open) await join(token, open, returning, email);
     $('#account').hidden = false; $('#email').textContent = email;
-    $('#where').textContent = 'Krošnja se čuva na tvom nalogu i vidiš je samo ti.';
   }
-  [tree, pages] = await Promise.all([store.loadTree(), store.loadPages(), store.loadLinks()]);
+  tree = await store.loadTree();
+  [pages] = await Promise.all([store.loadPages(), store.loadLinks()]);
   if (tree) { begin(); return news(); }
   const old = store.online && await store.localTree();
   if (old) {
@@ -342,11 +437,25 @@ async function checkNews() {
   if (!page) return;
   $('#news span').textContent = fresh.length === 1 ? `Stiglo je sećanje: ${page.question || fullName(byId.get(page.personId))}` : `Stigla su nova sećanja (${fresh.length})`;
   box.hidden = false;
-  $('#news-open').onclick = () => { done(); openPerson(page.personId); album.open(page.personId, page.id); };
+  $('#news-open').onclick = () => { done(); openPerson(page.personId); album.open(page.personId, page.id, page.kind); };
   $('#news-close').onclick = done;
   function done() { localStorage.setItem(key, fresh[0].used); box.hidden = true; }
 }
-const news = () => store.online && tree && checkNews().catch(e => console.warn(e));
+// Sećanja koja su drugi članovi dodali od poslednje posete.
+async function checkVoices() {
+  const a = store.access(), key = `krosnja-glasovi-${a.treeId}`;
+  if (!localStorage.getItem(key)) localStorage.setItem(key, Date.now());
+  if (!document.querySelector('dialog[open]')) { pages = await store.loadPages(); refresh(); }
+  const seen = Number(localStorage.getItem(key));
+  const fresh = pages.filter(p => p.kind === 'about' && p.author && p.author !== a.uid && p.created > seen && byId.has(p.personId)).sort((x, y) => y.created - x.created);
+  if (!fresh.length || !$('#news').hidden) return;
+  const v = fresh[0], by = byId.get(v.authorPerson), done = () => { localStorage.setItem(key, v.created); $('#news').hidden = true; };
+  $('#news span').textContent = fresh.length === 1 ? `Novo sećanje o osobi ${fullName(byId.get(v.personId))}${by ? `, priča ${fullName(by)}` : ''}` : `Porodica je dodala nova sećanja (${fresh.length})`;
+  $('#news').hidden = false;
+  $('#news-open').onclick = () => { done(); openPerson(v.personId); album.open(v.personId, v.id, 'about'); };
+  $('#news-close').onclick = done;
+}
+const news = () => store.online && tree && checkNews().then(checkVoices).catch(e => console.warn(e));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) news(); });
 $('#retry').onclick = run;
 $('#signout').onclick = () => guard(signOut);
