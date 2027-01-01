@@ -310,6 +310,22 @@ async function removePerson(id) {
 
 /* ---------- Nova porodica ---------- */
 
+function renameFamily() {
+  $('#menu').open = false;
+  if (!$('#panel').hidden) closePanel();
+  const name = h('input', { name: 'family', required: true, maxlength: '60', autocomplete: 'off', value: tree.name });
+  const save = h('button', { class: 'primary' }, 'Sačuvaj');
+  showPanel(h('header', { class: 'phead' }, h('button', { type: 'button', class: 'link', onclick: closePanel }, '← Odustani'), h('h2', {}, 'Ime porodice')),
+    h('form', { class: 'family', onsubmit: async e => {
+      e.preventDefault();
+      const value = name.value.trim(); if (!value) return name.focus();
+      save.disabled = true;
+      if (await commit(t => { t.name = value; })) { showAccess(); closePanel(); toast('Ime porodice je promenjeno.'); }
+      save.disabled = false;
+    } }, h('label', {}, 'Ime', name), store.online && h('p', { class: 'quiet' }, 'Novo ime vide svi članovi ove porodice.'), save));
+  name.select();
+}
+
 const stopPicking = () => { if (picking) { picking = null; view.mark(null); } };
 
 function newFamily() {
@@ -326,6 +342,7 @@ function newFamily() {
   });
   showPanel(h('header', { class: 'phead' }, h('button', { type: 'button', class: 'link', onclick: closePanel }, '← Odustani'), h('h2', {}, 'Nova porodica')), picking.el);
   picking.draw(); view.fit();
+  if (!isNarrow()) picking.name.select(); // na telefonu bi tastatura prekrila izbor
 }
 
 /* ---------- Pokretanje ---------- */
@@ -408,11 +425,13 @@ function showAccess() {
   $('#where').textContent = !store.online ? 'Krošnja se čuva samo u ovom pregledaču. Povremeno sačuvaj kopiju.'
     : a.role === 'owner' ? 'Krošnja je na tvom nalogu. Vide je samo oni koje pozoveš.' : `Ovo je zajednička krošnja. ${ROLES[a.role]}.`;
   $('#restore').hidden = a.role !== 'owner';
-  $('#trees').hidden = !store.online;
-  $('#trees').replaceChildren(h('strong', {}, 'Porodice'), ...a.trees.map(t => (t.id === a.treeId
-    ? h('span', { 'aria-current': 'true' }, `${t.name} (otvorena)`)
-    : h('button', { type: 'button', class: 'link', onclick: () => { store.pickTree(t.id); location.reload(); } }, t.name))),
-  h('button', { type: 'button', class: 'chip', onclick: newFamily }, '+ Kreiraj novu porodicu'));
+  const open = [h('span', { 'aria-current': 'true' }, `${tree.name}${a.trees.length > 1 ? ' (otvorena)' : ''}`),
+    canEditTree() && h('button', { type: 'button', class: 'link', onclick: renameFamily }, 'Preimenuj')];
+  const list = store.online ? a.trees.flatMap(t => (t.id === a.treeId ? open
+    : h('button', { type: 'button', class: 'link', onclick: () => { store.pickTree(t.id); location.reload(); } }, t.name))) : open;
+  $('#trees').hidden = false;
+  $('#trees').replaceChildren(...[h('strong', {}, 'Porodice'), ...list,
+    store.online && h('button', { type: 'button', class: 'chip', onclick: newFamily }, '+ Kreiraj novu porodicu')].filter(Boolean));
 }
 
 async function boot() {

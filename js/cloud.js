@@ -86,7 +86,8 @@ async function push(tree, pages = null) {
   }));
   const place = last ?? await placeOf(id);
   remember({ id, version, folder: place.folder, many: place.many, me }, tree.people);
-  if (!mine.trees.some(t => t.id === id)) mine = { ...mine, person: me, trees: [...mine.trees, { id, name: tree.name }] };
+  if (mine.trees.some(t => t.id === id)) mine = { ...mine, trees: mine.trees.map(t => (t.id === id ? { id, name: tree.name } : t)) };
+  else mine = { ...mine, person: me, trees: [...mine.trees, { id, name: tree.name }] };
 }
 export const saveTree = tree => push(tree);
 

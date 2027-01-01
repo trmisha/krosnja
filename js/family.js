@@ -77,13 +77,13 @@ export function familyForm({ tree, me, kin, pageCount, toast, mark, create }) {
     await create({ name: name.value.trim(), ids: chosen, albums: albums.checked });
     save.disabled = false; draw();
   } },
+    h('label', {}, 'Ime nove porodice', name),
     h('p', { class: 'quiet' }, 'Izaberi koga prenosiš: klikni na ljude u krošnji ili ih štikliraj u spisku.'),
     h('div', { class: 'chips' }, preset('Samo ja', () => new Set([me])), preset('Partner i deca', () => closeFamily(people, me)), preset('Svi', () => new Set(near.map(p => p.id)))),
-    h('label', {}, 'Naziv porodice', name),
     h('div', { class: 'picks', role: 'group', 'aria-label': 'Ko ide u novu porodicu' }, near.map(p =>
       h('label', { class: 'tick' }, boxes.get(p.id), h('span', {}, fullName(p), h('small', {}, p.id === me ? 'ti' : kin(p.id)))))),
     albumRow,
     h('p', { class: 'quiet' }, `Nastaje kopija, a „${tree.name}“ ostaje kakva jeste. Kasnije izmene se ne prenose iz jedne porodice u drugu. Novu porodicu vidiš samo ti, dok nekog ne pozoveš.`),
     save);
-  return { el, toggle, draw };
+  return { el, toggle, draw, name };
 }
