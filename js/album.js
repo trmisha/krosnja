@@ -1,6 +1,6 @@
 // Album osobe. Jedna strana: slika, propratni tekst i sećanje (audio ili video zapis).
 import * as store from './store.js';
-import { h, fullName, shareBox } from './ui.js';
+import { h, fullName, initials, shareBox } from './ui.js';
 import { resize } from './photo.js';
 import { memoryField } from './recorder.js';
 import { ABOUT_PERSON, ABOUT_PHOTO, FOR_LIVING, FOR_GONE } from './questions.js';
@@ -24,20 +24,23 @@ function fill(el, page, kind, urls) {
   return el;
 }
 
-export const thumbs = (pages, open) => h('div', { class: 'thumbs' }, pages.map((p, i) => {
+// `by(p)` vraća osobu koja je dodala stranu, ako se zna.
+export const thumbs = (pages, by, open) => h('div', { class: 'thumbs' }, pages.map((p, i) => {
   const mark = has(p, 'memory') && h('i', { title: p.memoryType === 'video' ? 'Video sećanje' : 'Audio sećanje' });
   if (mark) mark.innerHTML = ICON[p.memoryType] ?? ICON.audio;
-  return h('button', { type: 'button', class: 'thumb', 'aria-label': `Strana ${i + 1}: ${p.question || p.text || 'slika'}`, onclick: () => open(p) },
-    has(p, 'photo') ? fill(h('img', { alt: '' }), p, 'photo') : h('span', {}, p.question || p.text || 'Sećanje'), mark);
+  const a = by(p), sign = signature(p, a);
+  return h('button', { type: 'button', class: 'thumb', 'aria-label': [`Strana ${i + 1}: ${p.question || p.text || 'slika'}`, sign].filter(Boolean).join('. '), onclick: () => open(p) },
+    h('span', { class: 'pic' }, has(p, 'photo') ? fill(h('img', { alt: '' }), p, 'photo') : h('span', {}, p.question || p.text || 'Sećanje'), mark),
+    sign && h('span', { class: 'sign' }, face(a), h('span', {}, a ? a.first || fullName(a) : 'Član porodice')));
 }));
 
-export function createAlbum({ toast, guard, pagesOf: listOf, person, me, can, saved, removed }) {
-  const box = document.querySelector('#album');
-  // kind: 'album' (album osobe) ili 'about' (šta porodica priča o osobi)
-  let who, kind = 'album', at = 0, urls = [], stop = null, dirty = false, busy = false;
+const face = a => h('span', { class: 'portrait' }, a?.photo ? h('img', { src: a.photo, alt: '' }) : a ? initials(a) : '?');
+// Strane iz vremena pre potpisivanja mogu da budu bez potpisa.
+const signature = (p, a) => (a ? `${{ m: 'Dodao', f: 'Dodala' }[a.gender] ?? 'Dodao/la'} ${fullName(a)}` : p.author || p.authorPerson ? 'Dodao član porodice' : '');
 
-  const pagesOf = id => listOf(id, kind);
-  const about = () => kind === 'about';
+export function createAlbum({ toast, guard, pagesOf, person, by, me, can, saved, removed }) {
+  const box = document.querySelector('#album');
+  let who, at = 0, urls = [], stop = null, dirty = false, busy = false;
 
   function show(...kids) {
     stop?.(); stop = null;
@@ -62,8 +65,8 @@ export function createAlbum({ toast, guard, pagesOf: listOf, person, me, can, sa
   const turn = d => { const n = pagesOf(who).length, to = at + d; if (to >= 0 && to < n) { at = to; read(); } };
   const x = () => h('button', { type: 'button', class: 'x', 'aria-label': 'Zatvori album', onclick: close }, '×');
 
-  function open(personId, pageId, which = 'album') {
-    who = personId; kind = which;
+  function open(personId, pageId) {
+    who = personId;
     const list = pagesOf(who);
     if (pageId == null) return edit(null);
     at = Math.max(0, list.findIndex(p => p.id === pageId));
@@ -75,16 +78,16 @@ export function createAlbum({ toast, guard, pagesOf: listOf, person, me, can, sa
     const list = pagesOf(who);
     if (!list.length) return box.close();
     at = Math.min(at, list.length - 1);
-    const p = list[at], mine = [];
+    const p = list[at], mine = [], sign = signature(p, by(p));
     const media = has(p, 'memory') && fill(h(p.memoryType === 'video' ? 'video' : 'audio', { controls: true, preload: 'metadata', playsinline: '' }), p, 'memory', mine);
     const photo = has(p, 'photo') && h('div', { class: 'photo-frame' }, fill(h('img', { alt: p.question || 'Slika iz albuma' }), p, 'photo', mine));
     show(
-      h('header', { class: 'ahead' }, h('h2', {}, `${about() ? 'Porodica o osobi' : 'Album'}: ${fullName(person(who))}`),
+      h('header', { class: 'ahead' }, h('h2', {}, `Album: ${fullName(person(who))}`),
         can.edit(p) && h('button', { type: 'button', class: 'link', onclick: () => edit(p) }, 'Izmeni'),
         can.remove(p) && h('button', { type: 'button', class: 'link danger', onclick: () => remove(p) }, 'Obriši'), x()),
       h('article', { class: `leaf${photo ? '' : ' nophoto'}` }, photo,
-        h('div', { class: 'words' }, about() && h('p', { class: 'by' }, `Priča: ${authorName(p)}`), p.question && h('h3', {}, p.question), p.text && h('p', {}, p.text),
-          (media || !about()) && h('section', { class: 'memory' }, h('h4', {}, 'Sećanje'), media || [
+        h('div', { class: 'words' }, sign && h('p', { class: 'by' }, face(by(p)), sign), p.question && h('h3', {}, p.question), p.text && h('p', {}, p.text),
+          (media || can.edit(p) || can.link) && h('section', { class: 'memory' }, h('h4', {}, 'Sećanje'), media || [
             h('p', { class: 'quiet' }, 'Ova strana još nema snimljeno sećanje.'),
             can.edit(p) && h('div', { class: 'tools' }, h('button', { type: 'button', class: 'ghost', onclick: () => edit(p) }, 'Snimi ili dodaj ovde')),
             store.online && can.link && ask(p)]))),
@@ -92,11 +95,9 @@ export function createAlbum({ toast, guard, pagesOf: listOf, person, me, can, sa
         h('button', { type: 'button', class: 'ghost', disabled: at === 0, 'aria-label': 'Prethodna strana', onclick: () => turn(-1) }, '←'),
         h('span', {}, `${at + 1} / ${list.length}`),
         h('button', { type: 'button', class: 'ghost', disabled: at === list.length - 1, 'aria-label': 'Sledeća strana', onclick: () => turn(1) }, '→'),
-        can.add(who, kind) && h('button', { type: 'button', class: 'ghost', onclick: () => edit(null) }, about() ? 'Dodaj svoje' : 'Nova strana')));
+        h('button', { type: 'button', class: 'ghost', onclick: () => edit(null) }, 'Nova strana')));
     urls = mine;
   }
-
-  const authorName = p => { const a = p.authorPerson && person(p.authorPerson); return a ? fullName(a) : 'član porodice'; };
 
   // Molba za sećanje: link koji osoba otvara bez naloga.
   function ask(p) {
@@ -128,20 +129,19 @@ export function createAlbum({ toast, guard, pagesOf: listOf, person, me, can, sa
 
   /* Uređivanje */
   function edit(prev) {
-    const p = prev ? { ...prev } : { id: crypto.randomUUID(), personId: who, kind, ...(about() && me()), question: '', text: '', created: Date.now(), photo: null, memory: null, memoryType: null };
+    const p = prev ? { ...prev } : { id: crypto.randomUUID(), personId: who, ...me(), question: '', text: '', created: Date.now(), photo: null, memory: null, memoryType: null };
     const mine = [], url = b => { const u = URL.createObjectURL(b); mine.push(u); return u; };
     const touch = () => { dirty = true; };
     let stopField;
 
-    const title = h('input', { value: p.question, maxlength: '200', autocomplete: 'off', placeholder: about() ? 'npr. Kako me je učio da vozim bicikl' : 'npr. Leto na Tari, 1984.', oninput: touch });
-    const text = h('textarea', { rows: '4', placeholder: about() ? 'Napiši svoje sećanje, ili ga samo snimi.' : 'Ko je na slici, gde i kada je nastala…', oninput: touch }, p.text);
+    const title = h('input', { value: p.question, maxlength: '200', autocomplete: 'off', placeholder: 'npr. Leto na Tari, 1984.', oninput: touch });
+    const text = h('textarea', { rows: '4', placeholder: 'Ko je na slici, gde i kada je nastala, ili tvoje sećanje…', oninput: touch }, p.text);
     let idea = -1;
     const suggest = () => {
-      const pool = about() ? ABOUT_PERSON : [...(has(p, 'photo') ? ABOUT_PHOTO : []), ...(person(who).deceased ? FOR_GONE : FOR_LIVING)];
+      const pool = [...(has(p, 'photo') ? ABOUT_PHOTO : []), ...(person(who).deceased ? FOR_GONE : []), ...(me().authorPerson === who ? [] : ABOUT_PERSON), ...(person(who).deceased ? [] : FOR_LIVING)];
       idea = (idea + 1) % pool.length; title.value = pool[idea]; touch();
     };
-    const label = about() ? 'Sačuvaj sećanje' : 'Sačuvaj stranu';
-    const save = h('button', { type: 'button', class: 'primary', onclick: submit }, label);
+    const save = h('button', { type: 'button', class: 'primary', onclick: submit }, 'Sačuvaj stranu');
 
     const photoBox = h('div');
     async function pickPhoto(file) {
@@ -161,13 +161,13 @@ export function createAlbum({ toast, guard, pagesOf: listOf, person, me, can, sa
         const drop = h('label', { class: 'drop',
           ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
           ondrop: e => { e.preventDefault(); drop.classList.remove('over'); pickPhoto(e.dataTransfer.files[0]); } },
-        'Dodaj sliku', h('small', {}, about() ? 'Nije obavezno. Možeš i samo da snimiš ili napišeš sećanje.' : 'Izaberi je sa uređaja ili uslikaj staru fotografiju telefonom.'), photoInput());
+        'Dodaj sliku', h('small', {}, 'Nije obavezna. Možeš i samo da napišeš ili snimiš sećanje.'), photoInput());
         photoBox.replaceChildren(drop);
       }
     }
 
     const field = memoryField({
-      toast, hint: about() ? 'Snimi šta ti ova osoba znači ili ispričaj događaj koji pamtiš. Video može da traje do 5 minuta.' : 'Neka ispriča priču o ovoj slici ili događaju. Video može da traje do 5 minuta.',
+      toast, hint: 'Ispričaj priču o ovoj slici, događaju ili osobi. Video može da traje do 5 minuta.',
       current: { blob: p.memory, type: p.memoryType, load: has(p, 'memory') && (el => fill(el, p, 'memory', mine)) },
       onchange: (blob, type) => { p.memory = blob; p.memoryPath = null; p.memoryType = type; touch(); },
       onrecording: on => { save.disabled = on; if (on) dirty = true; },
@@ -180,19 +180,19 @@ export function createAlbum({ toast, guard, pagesOf: listOf, person, me, can, sa
       busy = save.disabled = true; save.textContent = 'Čuvam…';
       let result;
       const done = await guard(async () => { result = await store.savePage(p, prev); });
-      busy = save.disabled = false; save.textContent = label;
+      busy = save.disabled = false; save.textContent = 'Sačuvaj stranu';
       if (!done) return;
       dirty = false; saved(result);
       at = pagesOf(who).findIndex(q => q.id === result.id);
-      read(); toast(about() ? 'Tvoje sećanje je sačuvano.' : 'Strana je u albumu.');
+      read(); toast('Strana je u albumu.');
     }
 
     drawPhoto();
     show(
-      h('header', { class: 'ahead' }, h('h2', {}, `${about() ? 'Tvoje sećanje o osobi' : prev ? 'Izmena strane' : 'Nova strana'}: ${fullName(person(who))}`), x()),
-      h('div', { class: `leaf edit${about() ? ' about' : ''}` }, photoBox, h('div', { class: 'words' },
+      h('header', { class: 'ahead' }, h('h2', {}, `${prev ? 'Izmena strane' : 'Nova strana'}: ${fullName(person(who))}`), x()),
+      h('div', { class: 'leaf edit' }, photoBox, h('div', { class: 'words' },
         h('div', {}, h('label', {}, 'Naslov ili pitanje', title), h('button', { type: 'button', class: 'link', onclick: suggest }, 'Predloži pitanje')),
-        h('label', {}, about() ? 'Tekst' : 'Tekst uz sliku', text), field.el)),
+        h('label', {}, 'Tekst', text), field.el)),
       h('footer', { class: 'afoot' }, save,
         h('button', { type: 'button', class: 'ghost', onclick: () => { if (mayLeave()) { dirty = false; pagesOf(who).length ? read() : box.close(); } } }, 'Odustani')));
     urls = mine; stop = stopField;

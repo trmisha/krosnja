@@ -88,7 +88,8 @@ const KINDS = { photo: 'photoPath', memory: 'memoryPath' };
 function toRow(p, prev) {
   const r = { question: p.question, body: p.text };
   if (!prev) Object.assign(r, { person_id: p.personId, created: p.created });
-  if (!prev && p.kind === 'about') Object.assign(r, { kind: 'about', author_person: p.authorPerson, ...(p.author && { author: p.author }) });
+  // kind traži samo baza na kojoj još nije pokrenut najnoviji schema.sql.
+  if (!prev && p.authorPerson) Object.assign(r, { author_person: p.authorPerson, ...(p.author && { author: p.author, kind: 'about' }) });
   // Sećanje se menja samo ako je ovde dirano, da se ne izgubi ono koje je u međuvremenu stiglo preko linka.
   if (!prev || (p.memoryPath ?? null) !== (prev.memoryPath ?? null)) r.audio_path = p.memoryPath ?? null;
   // Nove kolone se šalju samo kad trebaju, pa zvuk i tekst rade i pre nadogradnje baze.
@@ -103,7 +104,7 @@ export async function loadPages() {
   return rows.map(fromRow);
 }
 const fromRow = r => ({
-  id: r.id, kind: r.kind ?? 'album', author: r.author ?? null, authorPerson: r.author_person ?? null,
+  id: r.id, author: r.author ?? null, authorPerson: r.author_person ?? null,
   personId: r.person_id, question: r.question, text: r.body, created: r.created,
   photoPath: r.photo_path ?? null, memoryPath: r.audio_path, memoryType: r.audio_path ? r.media_type ?? 'audio' : null,
 });
@@ -246,8 +247,8 @@ async function signedUrl(path) {
 
 // Fajlovi se šalju prvi, pa se cela krošnja menja u jednoj transakciji. Ako nešto zapne, staro ostaje.
 export async function replaceAll(tree, pages) {
-  if (pages.some(p => p.photo || p.memoryType === 'video' || p.kind === 'about')) {
-    const { error } = await sb.from('stories').select('photo_path,kind').limit(1);
+  if (pages.some(p => p.photo || p.memoryType === 'video')) {
+    const { error } = await sb.from('stories').select('photo_path').limit(1);
     if (error) throw error.code === '42703' ? new Error('needs_upgrade') : new Error(error.message);
   }
   const old = last ? [...(await loadPages()).flatMap(pathsOf), ...(await loadTree()).people.map(p => p.full).filter(Boolean)] : [];

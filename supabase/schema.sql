@@ -35,14 +35,15 @@ create table if not exists public.stories (
 -- Album: slika uz stranu i vrsta sećanja ('audio' ili 'video', putanja je u audio_path).
 alter table public.stories add column if not exists photo_path text;
 alter table public.stories add column if not exists media_type text;
--- Vrsta strane: 'album' (album osobe) ili 'about' (sećanje člana porodice o toj osobi).
+-- Ko je dodao stranu: nalog (author) i osoba u krošnji (author_person).
+-- kind se više ne koristi: album i sećanja porodice su jedno. Kolona ostaje zbog ranijih verzija aplikacije.
 alter table public.stories add column if not exists kind text not null default 'album' check (kind in ('album', 'about'));
 alter table public.stories add column if not exists author uuid references auth.users (id) on delete set null;
 alter table public.stories add column if not exists author_person text;
 create index if not exists stories_person on public.stories (tree_id, person_id);
 
 -- Članovi porodice sa svojim nalogom. person_id je osoba u krošnji koja je taj član.
--- 'member' gleda sve i dodaje svoja sećanja, 'editor' uz to uređuje stablo i albume.
+-- 'member' gleda sve i dodaje svoje strane u albume, 'editor' uz to uređuje stablo.
 create table if not exists public.members (
   tree_id   uuid not null references public.trees (id) on delete cascade,
   user_id   uuid not null references auth.users (id) on delete cascade,
@@ -53,6 +54,12 @@ create table if not exists public.members (
   primary key (tree_id, user_id)
 );
 create index if not exists members_user on public.members (user_id);
+-- Strane bez potpisa su iz vremena pre potpisivanja. Pripisuju se vlasniku, osim ako ih je mogao dodati i neko drugi.
+update public.stories s set author = t.owner, author_person = t.me_id
+from public.trees t
+where t.id = s.tree_id and s.author is null and s.author_person is null and not exists (
+  select 1 from public.members m where m.tree_id = s.tree_id and m.joined_at <= to_timestamp(s.created / 1000.0)
+    and (m.role = 'editor' or m.person_id = s.person_id));
 
 create table if not exists public.invites (
   token      text primary key check (length(token) >= 20),
@@ -121,27 +128,26 @@ create policy people_update on public.people for update to authenticated using (
 drop policy if exists people_delete on public.people;
 create policy people_delete on public.people for delete to authenticated using (tree_id in (select public.my_trees('editor')));
 
--- Strane: album uređuju urednici i sama ta osoba. Sećanje o nekome uređuje samo ko ga je ispričao, a vlasnik može da ga obriše.
+-- Strane albuma: dodaje ih svaki član, pod svojim imenom. Menja ih samo ko ih je dodao, a vlasnik može da ih obriše.
+-- Posle vraćanja kopije strana nema nalog, pa važi osoba iz potpisa. Strane bez ikakvog potpisa uređuju urednici.
 drop policy if exists stories_owner on public.stories;
 drop policy if exists stories_select on public.stories;
 create policy stories_select on public.stories for select to authenticated using (tree_id in (select public.my_trees('member')));
 drop policy if exists stories_insert on public.stories;
 create policy stories_insert on public.stories for insert to authenticated with check (
   tree_id in (select public.my_trees('owner')) and author is null
-  or tree_id in (select public.my_trees('member')) and (
-    kind = 'album' and author is null and (tree_id in (select public.my_trees('editor')) or person_id = public.my_person(tree_id))
-    or kind = 'about' and author = (select auth.uid()) and author_person = public.my_person(tree_id)));
+  or tree_id in (select public.my_trees('member')) and author = (select auth.uid()) and author_person = public.my_person(tree_id));
 drop policy if exists stories_update on public.stories;
 create policy stories_update on public.stories for update to authenticated using (
-  tree_id in (select public.my_trees('member')) and (
-    kind = 'album' and (tree_id in (select public.my_trees('editor')) or person_id = public.my_person(tree_id))
-    or kind = 'about' and author = (select auth.uid())));
+  tree_id in (select public.my_trees('member')) and (author = (select auth.uid())
+    or author is null and author_person = public.my_person(tree_id)
+    or author is null and author_person is null and tree_id in (select public.my_trees('editor'))));
 drop policy if exists stories_delete on public.stories;
 create policy stories_delete on public.stories for delete to authenticated using (
   tree_id in (select public.my_trees('owner'))
-  or tree_id in (select public.my_trees('member')) and (
-    kind = 'album' and (tree_id in (select public.my_trees('editor')) or person_id = public.my_person(tree_id))
-    or kind = 'about' and author = (select auth.uid())));
+  or tree_id in (select public.my_trees('member')) and (author = (select auth.uid())
+    or author is null and author_person = public.my_person(tree_id)
+    or author is null and author_person is null and tree_id in (select public.my_trees('editor'))));
 
 -- Članove i pozive vodi vlasnik. Član vidi samo sebe i može da napusti krošnju.
 drop policy if exists members_select on public.members;
