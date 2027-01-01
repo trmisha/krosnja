@@ -494,6 +494,20 @@ async function checkVoices() {
 }
 const news = () => store.online && tree && checkNews().then(checkVoices).catch(e => console.warn(e));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) news(); });
+// Uputstvo se otvara u prozoru, sa bilo kog mesta. Ctrl ili srednji klik i dalje otvaraju posebnu stranu.
+const guide = $('#guide');
+document.addEventListener('click', e => {
+  if (!e.target.closest?.('a[href="uputstvo.html"]') || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  $('#menu').open = false;
+  const page = h('iframe', { src: 'uputstvo.html', title: 'Kako funkcioniše?' });
+  // Escape pritisnut unutar uputstva ne stiže do prozora.
+  page.onload = () => page.contentWindow.addEventListener('keydown', k => { if (k.key === 'Escape') guide.close(); });
+  guide.append(page);
+  guide.showModal();
+});
+guide.addEventListener('close', () => guide.querySelector('iframe')?.remove());
+guide.addEventListener('click', e => { if (e.target === guide || e.target.closest('.x')) guide.close(); });
 $('#retry').onclick = run;
 $('#signout').onclick = () => guard(signOut);
 $('#move button').onclick = async e => {

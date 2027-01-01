@@ -26,6 +26,8 @@ html{scroll-behavior:smooth;scroll-padding-top:20px}
 .guide footer{padding:10px 0 70px}
 .go{display:inline-flex;align-items:center;min-height:54px;padding:0 30px;border-radius:10px;background:var(--leaf);color:#fff;font-weight:700;text-decoration:none}
 .go:hover{background:#214f1b}
+.inside .guide header>.link,.inside .guide footer{display:none}
+.inside .guide h1{margin-right:50px;font-size:clamp(33px,7vw,60px)}
 @media(min-width:820px){.tall{grid-template-columns:minmax(0,1fr) 330px}.side{grid-template-columns:minmax(0,1fr) 430px}}
 @media(max-width:600px){.guide section{padding:40px 0}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}

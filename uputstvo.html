@@ -10,6 +10,16 @@
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="uputstvo/uputstvo.css">
+<script>
+// U prozoru unutar aplikacije nema linkova nazad, a sadržaj ne puni istoriju pregledača.
+if (self !== top) {
+  document.documentElement.classList.add('inside');
+  addEventListener('click', e => {
+    const a = e.target.closest('a[href^="#"]');
+    if (a) { e.preventDefault(); document.querySelector(a.getAttribute('href')).scrollIntoView(); }
+  });
+}
+</script>
 </head>
 <body class="guide">
 <header><a class="link" href="./">← Otvori Krošnju</a>
