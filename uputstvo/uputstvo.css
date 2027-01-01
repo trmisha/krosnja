@@ -1,0 +1,31 @@
+/* Uputstvo */
+html{scroll-behavior:smooth;scroll-padding-top:20px}
+.guide{height:auto;overflow:auto;background:var(--paper);font-size:19px;line-height:1.5}
+.guide>*{width:min(1060px,100% - 40px);margin-inline:auto}
+.guide header{padding:22px 0 46px}
+.guide h1{font-size:clamp(42px,7vw,68px);letter-spacing:-.015em;margin:18px 0 10px}
+.guide header p{color:var(--soft)}
+.guide nav ol{columns:3 240px;margin:28px 0 0;padding:0 0 0 1.5em}
+.guide nav li{break-inside:avoid;padding-left:4px}
+.guide nav a{display:block;padding:9px 0;color:var(--leaf);font-weight:700;text-underline-offset:3px}
+.guide section{display:grid;gap:26px 56px;align-items:center;padding:56px 0;border-top:1px solid var(--line)}
+.guide h2{font-size:clamp(30px,4vw,38px);margin-bottom:14px}
+.say{max-width:62ch}
+.say p+p,.say ul,.say .note{margin-top:14px}
+.say ul{margin-bottom:0;padding-left:1.15em}
+.say li+li{margin-top:8px}
+.say li::marker{color:var(--leaf)}
+.note{padding:12px 16px;border-radius:10px;background:#e8f0dc}
+.guide figure{margin:0}
+.guide figure img{display:block;width:100%;height:auto;border-radius:16px;box-shadow:0 0 0 1px var(--line),0 12px 34px rgba(24,36,14,.16)}
+.tall figure{width:min(330px,100%)}
+.side figure{width:min(430px,100%)}
+.guide dl{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:26px 56px}
+.guide dt{font:700 22px/1.25 Alegreya,serif}
+.guide dd{margin:6px 0 0}
+.guide footer{padding:10px 0 70px}
+.go{display:inline-flex;align-items:center;min-height:54px;padding:0 30px;border-radius:10px;background:var(--leaf);color:#fff;font-weight:700;text-decoration:none}
+.go:hover{background:#214f1b}
+@media(min-width:820px){.tall{grid-template-columns:minmax(0,1fr) 330px}.side{grid-template-columns:minmax(0,1fr) 430px}}
+@media(max-width:600px){.guide section{padding:40px 0}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}

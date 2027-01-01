@@ -24,6 +24,7 @@
     <p id="where">Krošnja se čuva samo u ovom pregledaču. Povremeno sačuvaj kopiju.</p>
     <button type="button" id="export" class="link">Preuzmi kopiju</button>
     <label class="link file" id="restore">Učitaj kopiju<input type="file" class="import"></label>
+    <a class="link" href="uputstvo.html">Kako funkcioniše?</a>
     <div id="account" hidden><small id="email"></small><button type="button" id="signout" class="link">Odjavi se</button></div>
   </div></details>
 </div>
@@ -48,7 +49,7 @@
       <label>Pol<select name="gender" required><option value="" disabled selected>Izaberi</option><option value="f">Žensko</option><option value="m">Muško</option></select></label>
       <button class="primary">Zasadi stablo</button>
     </form>
-    <label class="link file">Već imam kopiju<input type="file" class="import"></label>
+    <div class="row"><label class="link file">Već imam kopiju<input type="file" class="import"></label><a class="link" href="uputstvo.html">Kako funkcioniše?</a></div>
   </div>
 </section>
 <section id="auth" class="screen" hidden><div>
@@ -60,6 +61,7 @@
     <button class="primary"></button>
   </form>
   <div class="row" id="auth-links"><button type="button" class="link" id="auth-switch"></button><button type="button" class="link" id="auth-forgot">Zaboravljena lozinka</button></div>
+  <a class="link" href="uputstvo.html">Kako funkcioniše?</a>
 </div></section>
 <section id="failed" class="screen" hidden><div><h1>Krošnja</h1><p></p><button type="button" class="primary" id="retry">Pokušaj ponovo</button></div></section>
 <div id="news" role="status" hidden><span></span><button type="button" class="link" id="news-open">Pogledaj</button><button type="button" class="x" id="news-close" aria-label="Zatvori obaveštenje">×</button></div>

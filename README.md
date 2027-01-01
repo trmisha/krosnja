@@ -21,6 +21,7 @@ GitHub: Settings → Pages → Deploy from a branch → `main`, `/ (root)`.
 - `js/app.js`: panel i forme za osobe
 - `secanje.html`, `js/invite.js`: strana za onoga ko je dobio link za sećanje, bez naloga
 - `js/family.js`: nova porodica od dela postojeće
+- `uputstvo.html`: uputstvo za korišćenje, slike su u `uputstvo/` (izmišljena porodica)
 - `js/photo.js`: smanjivanje slika, isečak za krug i prikaz cele slike
 - `js/recorder.js`: snimanje glasa i videa
 - `js/album.js`: albumi: slika, tekst i sećanje (audio ili video)
