@@ -5,10 +5,12 @@ import { TreeView } from './view.js';
 import { h, shareBox, fullName, years, initials } from './ui.js';
 import { resize, cropper, showPhoto } from './photo.js';
 import { createAlbum, thumbs } from './album.js';
+import { familyForm, subset } from './family.js';
 
 const $ = s => document.querySelector(s);
 const uid = () => crypto.randomUUID();
 let tree, pages = [], view, selected = null, paths, byId;
+let picking = null; // otvoren izbor za novu porodicu
 
 const blank = o => ({ id: uid(), first: '', last: '', gender: '', birth: '', death: '', deceased: false, place: '', photo: '', full: '', crop: null, parents: [], partners: [], ...o });
 const kin = id => kinship(paths.get(id), byId);
@@ -39,7 +41,7 @@ const pagesOf = id => pages.filter(p => p.personId === id).sort((a, b) => a.crea
 function refresh() {
   byId = index(tree.people); paths = pathsFrom(tree.people, tree.meId);
   view.setData(tree, { kin, side: id => sideOf(paths.get(id), byId), pageCount: id => pagesOf(id).length });
-  view.select(selected);
+  view.select(selected); picking?.draw();
   $('#family').textContent = tree.name;
   $('#names').replaceChildren(...tree.people.filter(p => p.first || p.last).map(p => h('option', { value: fullName(p) }, kin(p.id))));
   const sides = new Set(tree.people.map(p => sideOf(paths.get(p.id), byId)));
@@ -75,6 +77,7 @@ function showPanel(...content) {
 }
 
 function closePanel() {
+  stopPicking();
   $('#panel').hidden = true; document.body.classList.remove('has-panel');
   const id = selected; selected = null; view.select(null); view.setInsets({}); view.draw();
   view.els.get(id)?.focus({ preventScroll: true });
@@ -104,7 +107,7 @@ const album = createAlbum({
 
 function openPerson(id, move = true) {
   const p = byId.get(id); if (!p) return;
-  selected = id; view.select(id);
+  stopPicking(); selected = id; view.select(id);
   const mine = pagesOf(id), self = id === tree.meId;
   const has = g => p.parents.some(x => byId.get(x)?.gender === g);
   const relatives = [];
@@ -305,6 +308,26 @@ async function removePerson(id) {
   if (p.full) store.dropPhoto(p.full).catch(e => console.warn(e));
 }
 
+/* ---------- Nova porodica ---------- */
+
+const stopPicking = () => { if (picking) { picking = null; view.mark(null); } };
+
+function newFamily() {
+  $('#menu').open = false;
+  if (!$('#panel').hidden) closePanel();
+  const me = byId.has(myPerson()) ? myPerson() : tree.meId;
+  picking = familyForm({
+    tree, me, kin, toast, pageCount: id => pagesOf(id).length, mark: ids => view.mark(ids),
+    create: ({ name, ids, albums }) => guard(async () => {
+      await store.createFamily({ name, meId: me, people: subset(tree.people, ids), pages: albums ? pages.filter(p => ids.has(p.personId)) : [] });
+      location.reload();
+      await new Promise(() => {}); // forma ostaje zaključana dok se nova porodica ne otvori
+    }),
+  });
+  showPanel(h('header', { class: 'phead' }, h('button', { type: 'button', class: 'link', onclick: closePanel }, '← Odustani'), h('h2', {}, 'Nova porodica')), picking.el);
+  picking.draw(); view.fit();
+}
+
 /* ---------- Pokretanje ---------- */
 
 async function begin() {
@@ -345,19 +368,21 @@ $('#in').onclick = () => view.zoom(1.3);
 $('#out').onclick = () => view.zoom(1 / 1.3);
 $('#fit').onclick = () => view.fit();
 $('#home').onclick = () => openPerson(tree.meId);
+// Dok se bira nova porodica, pretraga samo pokaže gde je osoba.
+const find = id => (picking ? view.focus(id) : openPerson(id));
 $('#find').addEventListener('input', e => {
   const p = tree.people.find(x => fullName(x).toLowerCase() === e.target.value.trim().toLowerCase());
-  if (p) { openPerson(p.id); }
+  if (p) find(p.id);
 });
 $('#search').addEventListener('submit', e => {
   e.preventDefault();
   const t = $('#find').value.trim().toLowerCase(); if (!t) return;
   const p = tree.people.find(x => fullName(x).toLowerCase().includes(t));
-  p ? openPerson(p.id) : toast('Nema nikoga sa tim imenom.');
+  p ? find(p.id) : toast('Nema nikoga sa tim imenom.');
 });
 addEventListener('keydown', e => { if (e.key === 'Escape' && !document.querySelector('dialog[open]') && !$('#panel').hidden && !e.target.matches('input,textarea,select')) closePanel(); });
 
-view = new TreeView({ canvas: $('#sky'), layer: $('#people'), stage: $('#stage'), onSelect: openPerson });
+view = new TreeView({ canvas: $('#sky'), layer: $('#people'), stage: $('#stage'), onSelect: id => (picking ? picking.toggle(id) : openPerson(id)) });
 
 // Pozivnica ostaje zapamćena dok se nalog pravi, čak i ako se strana ponovo otvori.
 const INVITE = 'krosnja-pozivnica';
@@ -383,8 +408,11 @@ function showAccess() {
   $('#where').textContent = !store.online ? 'Krošnja se čuva samo u ovom pregledaču. Povremeno sačuvaj kopiju.'
     : a.role === 'owner' ? 'Krošnja je na tvom nalogu. Vide je samo oni koje pozoveš.' : `Ovo je zajednička krošnja. ${ROLES[a.role]}.`;
   $('#restore').hidden = a.role !== 'owner';
-  $('#trees').replaceChildren(...(a.trees.length > 1 ? a.trees.filter(t => t.id !== a.treeId).map(t =>
-    h('button', { type: 'button', class: 'link', onclick: () => { store.pickTree(t.id); location.reload(); } }, `Otvori: ${t.name}`)) : []));
+  $('#trees').hidden = !store.online;
+  $('#trees').replaceChildren(h('strong', {}, 'Porodice'), ...a.trees.map(t => (t.id === a.treeId
+    ? h('span', { 'aria-current': 'true' }, `${t.name} (otvorena)`)
+    : h('button', { type: 'button', class: 'link', onclick: () => { store.pickTree(t.id); location.reload(); } }, t.name))),
+  h('button', { type: 'button', class: 'chip', onclick: newFamily }, '+ Kreiraj novu porodicu'));
 }
 
 async function boot() {
@@ -419,7 +447,7 @@ async function run() {
 }
 // Sećanja koja su stigla preko linka. Šta je već viđeno pamti se na ovom uređaju.
 async function checkNews() {
-  const used = await store.loadLinks(), key = 'krosnja-seen', seen = Number(localStorage.getItem(key)) || 0;
+  const used = await store.loadLinks(), key = `krosnja-seen-${store.access().treeId}`, seen = Number(localStorage.getItem(key) ?? localStorage.getItem('krosnja-seen')) || 0;
   const fresh = used.filter(l => l.used > seen).sort((a, b) => b.used - a.used);
   if (!fresh.length) return;
   if (fresh.some(l => !pages.find(p => p.id === l.pageId)?.memoryPath)) { pages = await store.loadPages(); refresh(); album.reload(); }

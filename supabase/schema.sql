@@ -10,8 +10,14 @@ create table if not exists public.trees (
   version    int  not null default 1,
   updated_at timestamptz not null default now()
 );
--- Za sada jedna krošnja po nalogu. Za više njih dovoljno je obrisati ovaj indeks.
-create unique index if not exists trees_one_per_owner on public.trees (owner);
+-- Nalog može da ima više krošnji (porodica).
+drop index if exists public.trees_one_per_owner;
+create index if not exists trees_owner_idx on public.trees (owner);
+-- Folder sa slikama i snimcima. Svaka krošnja ima svoj, da članovi jedne ne vide fajlove druge.
+-- Prva krošnja naloga zadržava folder sa oznakom vlasnika. Ostalima ga dodeljuje baza i niko ne može da ga izabere.
+alter table public.trees add column if not exists folder text;
+update public.trees set folder = owner::text where folder is null;
+alter table public.trees alter column folder set default gen_random_uuid()::text, alter column folder set not null;
 
 create table if not exists public.people (
   tree_id uuid not null references public.trees (id) on delete cascade,
@@ -57,7 +63,7 @@ create index if not exists members_user on public.members (user_id);
 -- Strane bez potpisa su iz vremena pre potpisivanja. Pripisuju se vlasniku, osim ako ih je mogao dodati i neko drugi.
 update public.stories s set author = t.owner, author_person = t.me_id
 from public.trees t
-where t.id = s.tree_id and s.author is null and s.author_person is null and not exists (
+where t.id = s.tree_id and t.folder = t.owner::text and s.author is null and s.author_person is null and not exists (
   select 1 from public.members m where m.tree_id = s.tree_id and m.joined_at <= to_timestamp(s.created / 1000.0)
     and (m.role = 'editor' or m.person_id = s.person_id));
 
@@ -81,13 +87,13 @@ as $$
   select tree_id from public.members where user_id = auth.uid()
     and (need = 'member' or (need = 'editor' and role = 'editor'))
 $$;
--- Folderi sa fajlovima tih krošnji. Svi fajlovi jedne krošnje su u folderu njenog vlasnika.
+-- Folderi sa fajlovima tih krošnji. Svi fajlovi jedne krošnje su u njenom folderu.
 create or replace function public.my_folders(need text) returns setof text
 language sql stable security definer set search_path = ''
 as $$
   select auth.uid()::text
   union
-  select owner::text from public.trees where id in (select public.my_trees(need))
+  select folder from public.trees where id in (select public.my_trees(need))
 $$;
 -- Osoba koja je prijavljeni nalog u datoj krošnji.
 create or replace function public.my_person(p_tree uuid) returns text
@@ -164,7 +170,9 @@ create policy invites_owner on public.invites for all to authenticated
 
 -- Ko je vlasnik, čije je sećanje i kojoj krošnji pripada ne može da se menja, zato su izmene dozvoljene po kolonama.
 revoke all on public.trees, public.people, public.stories, public.members, public.invites from anon, authenticated;
-grant select, insert, delete on public.trees, public.people, public.stories to authenticated;
+grant select, insert, delete on public.people, public.stories to authenticated;
+grant select, delete on public.trees to authenticated;
+grant insert (id, owner, name, me_id) on public.trees to authenticated;
 grant update (name, me_id, version, updated_at) on public.trees to authenticated;
 grant update (pos, data) on public.people to authenticated;
 grant update (question, body, audio_path, photo_path, media_type) on public.stories to authenticated;
@@ -248,7 +256,7 @@ end $$;
 revoke all on function public.save_tree(uuid, text, text, int, jsonb, text[], jsonb) from public, anon;
 grant execute on function public.save_tree(uuid, text, text, int, jsonb, text[], jsonb) to authenticated;
 
--- Slike i snimci: privatan prostor. Fajlovi krošnje su u folderu sa oznakom njenog vlasnika.
+-- Slike i snimci: privatan prostor. Svaka krošnja ima svoj folder.
 insert into storage.buckets (id, name, public, file_size_limit)
   values ('audio', 'audio', false, 52428800)
   on conflict (id) do update set public = false;
@@ -295,7 +303,7 @@ as $$
     when l.expires_at < now() then jsonb_build_object('state', 'expired')
     when s.audio_path is not null then jsonb_build_object('state', 'used')
     else jsonb_build_object('state', 'open', 'title', s.question, 'text', s.body, 'photo', l.photo_url,
-      'from', me.data->>'first', 'folder', t.owner::text || '/link/' || l.token)
+      'from', me.data->>'first', 'folder', t.folder || '/link/' || l.token)
   end
   from public.links l
   join public.stories s on s.tree_id = l.tree_id and s.id = l.story_id
@@ -304,16 +312,16 @@ as $$
   where l.token = p_token
 $$;
 
--- Sme li fajl sa ovom putanjom da se pošalje: nalog/link/token/fajl, najviše 4 pokušaja po linku.
+-- Sme li fajl sa ovom putanjom da se pošalje: folder/link/token/fajl, najviše 4 pokušaja po linku.
 create or replace function public.memory_upload_allowed(p_name text) returns boolean
 language sql stable security definer set search_path = ''
 as $$
   select exists (
     select 1 from public.links l join public.trees t on t.id = l.tree_id
     where l.token = split_part(p_name, '/', 3) and l.used_at is null and l.expires_at > now()
-      and p_name ~ ('^' || t.owner::text || '/link/[A-Za-z0-9_-]+/[A-Za-z0-9-]+$')
+      and p_name ~ ('^' || t.folder || '/link/[A-Za-z0-9_-]+/[A-Za-z0-9-]+$')
       and (select count(*) from storage.objects o where o.bucket_id = 'audio'
-           and starts_with(o.name, t.owner::text || '/link/' || l.token || '/')) < 4
+           and starts_with(o.name, t.folder || '/link/' || l.token || '/')) < 4
   )
 $$;
 
@@ -329,7 +337,7 @@ begin
   if l.token is null then raise exception 'link_closed'; end if;
   if not exists (
     select 1 from storage.objects o join public.trees t on t.id = l.tree_id
-    where o.bucket_id = 'audio' and o.name = p_path and starts_with(p_path, t.owner::text || '/link/' || l.token || '/')
+    where o.bucket_id = 'audio' and o.name = p_path and starts_with(p_path, t.folder || '/link/' || l.token || '/')
   ) then raise exception 'bad_path'; end if;
   update public.stories set audio_path = p_path, media_type = p_type
     where tree_id = l.tree_id and id = l.story_id and audio_path is null;

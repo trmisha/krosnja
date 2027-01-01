@@ -33,9 +33,9 @@ async function all(query) {
 }
 
 const row = (p, pos) => ({ id: p.id, pos, data: p });
-// last: { id, version, owner, me, people }, gde je `me` osoba vlasnika, a `owner` nalog u čijem su folderu fajlovi.
+// last: { id, version, folder, me, people }, gde je `me` osoba vlasnika, a `folder` mesto za fajlove ove krošnje.
 const remember = (t, people) => { last = { ...t, people: new Map(people.map((p, i) => [p.id, JSON.stringify(row(p, i))])) }; };
-const folder = () => last?.owner ?? uid;
+const folder = () => last?.folder ?? uid;
 
 /* Pristup */
 let mine = { role: 'owner', person: null, trees: [], members: [] };
@@ -49,14 +49,15 @@ async function membersOf(treeId) {
 }
 
 export async function loadTree() {
-  const trees = ok(await sb.from('trees').select('id,owner,name,me_id,version').order('id'));
+  const trees = ok(await sb.from('trees').select('*').order('id'));
   const pick = localStorage.getItem(PICK());
   const t = trees.find(x => x.id === pick) ?? trees.find(x => x.owner === uid) ?? trees[0];
   if (!t) { last = null; mine = { role: 'owner', person: null, trees: [], members: [] }; return undefined; }
   const [rows, members] = await Promise.all([
     all(() => sb.from('people').select('data').eq('tree_id', t.id).order('pos').order('id')), membersOf(t.id)]);
   const people = rows.map(r => r.data), own = t.owner === uid, seat = members.find(m => m.user_id === uid);
-  remember({ id: t.id, version: t.version, owner: t.owner, me: t.me_id }, people);
+  // Pre nadogradnje baze svi fajlovi su u folderu vlasnika.
+  remember({ id: t.id, version: t.version, folder: t.folder ?? t.owner, many: !!t.folder, me: t.me_id }, people);
   // Član vidi krošnju iz svog ugla: on je „ti“.
   const me = !own && people.some(p => p.id === seat?.person_id) ? seat.person_id : t.me_id;
   mine = {
@@ -64,6 +65,12 @@ export async function loadTree() {
     trees: trees.map(x => ({ id: x.id, name: x.name })), members: own ? members : [],
   };
   return { name: t.name, meId: me, people };
+}
+
+// Folder nove krošnje dodeljuje baza.
+async function placeOf(id) {
+  const [t] = ok(await sb.from('trees').select('*').eq('id', id));
+  return { folder: t.folder ?? t.owner, many: !!t.folder };
 }
 
 // Šalju se samo osobe koje su se promenile.
@@ -77,7 +84,8 @@ async function push(tree, pages = null) {
     p_people: rows.filter(r => before.get(r.id) !== JSON.stringify(r)),
     p_delete: [...before.keys()].filter(x => !now.has(x)), p_stories: pages,
   }));
-  remember({ id, version, owner: folder(), me }, tree.people);
+  const place = last ?? await placeOf(id);
+  remember({ id, version, folder: place.folder, many: place.many, me }, tree.people);
   if (!mine.trees.some(t => t.id === id)) mine = { ...mine, person: me, trees: [...mine.trees, { id, name: tree.name }] };
 }
 export const saveTree = tree => push(tree);
@@ -252,12 +260,43 @@ export async function replaceAll(tree, pages) {
     if (error) throw error.code === '42703' ? new Error('needs_upgrade') : new Error(error.message);
   }
   const old = last ? [...(await loadPages()).flatMap(pathsOf), ...(await loadTree()).people.map(p => p.full).filter(Boolean)] : [];
-  const sent = [], rows = [], people = [];
+  const sent = [], rows = [], people = [], fresh = !last;
   try {
+    // Nova krošnja mora prva da nastane, da bi dobila svoj folder.
+    if (fresh) await push({ ...tree, people: tree.people.map(p => ({ ...p, full: '' })) });
     for (const p of pages) rows.push({ id: p.id, ...toRow(await upload({ ...p, author: null }, sent)) });
     // Ovde `full` kod osoba nosi samu sliku, ne putanju.
     for (const p of tree.people) people.push(p.full ? { ...p, full: await send(p.full, sent) } : p);
     await push({ ...tree, people }, rows);
-  } catch (e) { await drop(sent); throw e; }
+  } catch (e) {
+    await drop(sent);
+    if (fresh && last) { await discard(last.id); last = null; mine = { ...mine, trees: [] }; }
+    throw e;
+  }
   await drop(old);
+}
+const discard = async id => { const { error } = await sb.from('trees').delete().eq('id', id); if (error) console.warn(error); };
+
+// Nova porodica od izabranih osoba. Postojeća krošnja se ne dira, fajlovi se kopiraju u folder nove.
+export async function createFamily({ name, meId, people, pages }) {
+  if (!last?.many) throw new Error('needs_upgrade');
+  const id = crypto.randomUUID(), sent = [];
+  const save = (version, rows, stories) => sb.rpc('save_tree', { p_tree: id, p_name: name, p_me: meId, p_version: version, p_people: rows, p_delete: [], p_stories: stories });
+  const first = people.map((p, i) => row({ ...p, full: '' }, i));
+  ok(await save(0, first, null));
+  try {
+    const { folder: to } = await placeOf(id), copies = new Map();
+    const files = [...people.map(p => p.full), ...pages.flatMap(pathsOf)].filter(Boolean);
+    for (let i = 0; i < files.length; i += 4) {
+      await Promise.all(files.slice(i, i + 4).map(async from => {
+        const path = `${to}/${crypto.randomUUID()}`;
+        ok(await bucket().copy(from, path));
+        sent.push(path); copies.set(from, path);
+      }));
+    }
+    const move = path => (path ? copies.get(path) : null);
+    const stories = pages.map(p => ({ id: crypto.randomUUID(), ...toRow({ ...p, author: null, photoPath: move(p.photoPath), memoryPath: move(p.memoryPath) }) }));
+    ok(await save(1, people.map((p, i) => row({ ...p, full: move(p.full) ?? '' }, i)).filter(r => r.data.full), stories));
+  } catch (e) { await drop(sent); await discard(id); throw e; }
+  pickTree(id);
 }

@@ -233,5 +233,19 @@ form .cropper input[type=range]{min-height:36px;padding:0;border:0;background:no
 .access input,.access select{width:100%;min-height:46px;padding:9px 12px;border:1px solid #9fb193;border-radius:9px;background:#fff;font-weight:400}
 .access .tools{margin:0}
 a.chip{display:inline-flex;align-items:center;color:inherit;text-decoration:none}
-#trees:empty{display:none}
+#trees:not([hidden]){display:grid;gap:4px;justify-items:start;width:100%;padding-bottom:12px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+#trees .link{text-align:left}
+#trees .chip{margin-top:6px}
+/* Nova porodica */
+.family{display:grid;gap:14px}
+.family .quiet{margin:0}
+.picks{border:1px solid var(--line);border-radius:10px;background:#fff;padding:4px 12px}
+.tick{display:flex;align-items:center;gap:12px;min-height:44px;font-weight:400;cursor:pointer}
+.tick[hidden]{display:none}
+.picks .tick+.tick{border-top:1px solid #e4ecdd}
+#panel .tick input{width:22px;height:22px;min-height:0;margin:0;padding:0;flex:none;accent-color:var(--leaf)}
+.tick small{display:block;color:var(--soft)}
+.picking .person:not(.in){opacity:.42!important;filter:grayscale(1)}
+.picking .in .face{box-shadow:0 0 0 5px #fff,0 0 0 9px var(--c)}
+.picking .in .face::after{content:"✓";position:absolute;left:-6px;top:-6px;width:30px;height:30px;border-radius:50%;background:var(--leaf);color:#fff;display:grid;place-items:center;font:700 19px/1 'Alegreya Sans',sans-serif}
 @media(max-width:760px){.leaf.edit .drop{min-height:150px}}

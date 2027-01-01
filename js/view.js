@@ -123,6 +123,15 @@ export class TreeView {
     }
   }
 
+  // Izbor više osoba: ostale izblede. Bez `ids` se izbor završava.
+  mark(ids) {
+    this.layer.classList.toggle('picking', !!ids);
+    for (const [k, el] of this.els) {
+      el.classList.toggle('in', !!ids?.has(k));
+      if (ids) { el.classList.remove('selected'); el.setAttribute('aria-pressed', ids.has(k)); }
+    }
+  }
+
   // Slobodan deo ekrana, onaj koji panel ne pokriva.
   setInsets(i) { this.insets = i; }
   centre() {

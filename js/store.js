@@ -8,7 +8,7 @@ const db = online ? cloud : local;
 
 export const { loadTree, saveTree, loadPages, savePage, deletePage, forgetPages, access, urlOf, savePhoto, photoUrl, photoBlob, dropPhoto, loadLinks, linkOf, createLink, cancelLink } = db;
 
-export const { pickTree, inviteFor, createInvite, cancelInvite, refreshMembers, setRole, removeMember, readInvite, acceptInvite } = cloud;
+export const { createFamily, pickTree, inviteFor, createInvite, cancelInvite, refreshMembers, setRole, removeMember, readInvite, acceptInvite } = cloud;
 
 // Krošnja napravljena u ovom pregledaču pre prijave. Lokalna kopija ostaje netaknuta.
 export const localTree = () => local.loadTree().catch(() => undefined);
