@@ -68,7 +68,9 @@ export class TreeView {
 
   setData(tree, { kin, side, pageCount }) {
     this.tree = tree; this.side = side;
-    this.lay = layout(tree.people, tree.meId);
+    // Raspored se računa samo kad se promene osobe ili veze, ne i posle svake nove slike ili teksta.
+    const shape = JSON.stringify([tree.meId, tree.people.map(p => [p.id, p.gender, p.birth, p.parents, p.partners])]);
+    if (shape !== this.shape) { this.lay = layout(tree.people, tree.meId); this.shape = shape; }
     const from = new Map();
     for (const n of this.lay.nodes.values()) {
       const old = this.pos.get(n.id) ?? (n.parent && this.pos.get(n.parent.id)) ?? { x: n.parent?.x ?? 0, y: n.parent?.y ?? 0 };

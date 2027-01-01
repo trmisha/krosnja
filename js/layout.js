@@ -22,20 +22,7 @@ export function layout(people, meId) {
   }
   for (const n of [...queue].reverse()) n.size = 1 + n.kids.reduce((s, k) => s + k.size, 0);
 
-  // 2. Redosled sleva nadesno unutar svake linije.
-  const rows = new Map();
-  const placed = new Set();
-  for (const p of sequence(people, byId, meId)) {
-    const n = nodes.get(p);
-    if (!n || placed.has(p)) continue;
-    placed.add(p);
-    if (!rows.has(n.gen)) rows.set(n.gen, []);
-    n.x = rows.get(n.gen).length * GAP;
-    rows.get(n.gen).push(n);
-  }
-  for (const row of rows.values()) { const m = mean(row.map(n => n.x)); row.forEach(n => { n.x -= m; }); }
-
-  // 3. Porodice (isti roditelji, zajednička deca) se privlače, a redosled i razmak ostaju.
+  // 2. Porodice: isti roditelji i njihova zajednička deca.
   const families = new Map();
   for (const p of people) {
     const ps = p.parents.filter(x => nodes.has(x));
@@ -46,6 +33,41 @@ export function layout(people, meId) {
   }
   const couples = people.flatMap(p => p.partners.filter(x => x > p.id && nodes.has(x) && nodes.has(p.id)).map(x => [nodes.get(p.id), nodes.get(x)]));
   const all = [...nodes.values()];
+  const springs = [...families.values()].flatMap(f => f.kids.flatMap(k => f.parents.map(p => [p, k, 0])));
+
+  // 3. Redosled sleva nadesno unutar svake linije, pa najzbijeniji raspored za taj redosled.
+  let rows;
+  const arrange = (choice, options) => {
+    rows = new Map();
+    const placed = new Set();
+    for (const p of sequence(people, byId, meId, choice, options)) {
+      const n = nodes.get(p);
+      if (!n || placed.has(p)) continue;
+      placed.add(p);
+      if (!rows.has(n.gen)) rows.set(n.gen, []);
+      n.at = rows.get(n.gen).push(n) - 1;
+    }
+    for (const row of rows.values()) row.forEach((n, i) => { n.x = (i - (row.length - 1) / 2) * GAP; });
+    gather(all, rows, [...springs, ...couples.map(([a, b]) => (a.at < b.at ? [a, b, GAP] : [b, a, GAP]))]);
+  };
+  // Za svaku granu koja može na više mesta bira se ono sa manje ukrštanja i kraćim linijama. Zato se
+  // krošnja sama preuredi kad se doda nova osoba. Kod ogromnih krošnji broj pokušaja je ograničen.
+  const options = new Set(), choice = new Set();
+  arrange(choice, options);
+  let best = cost(families, couples), tries = Math.ceil(12000 / people.length);
+  for (let better = true; better && tries > 0;) {
+    better = false;
+    for (const o of [...options]) {
+      if (tries-- <= 0) break;
+      const flip = () => (choice.has(o) ? choice.delete(o) : choice.add(o));
+      flip(); arrange(choice, options);
+      const c = cost(families, couples);
+      if (c < best - .01) { best = c; better = true; } else flip();
+    }
+  }
+  arrange(choice, options);
+
+  // Na kraju se roditelji i deca poravnaju po sredini, a redosled i razmak ostaju.
   const settle = times => { for (let it = 0; it < times; it++) {
     all.forEach(n => { n.pull = 0; n.w = 0; });
     const pull = (n, d, w) => { n.pull += d * w; n.w += w; };
@@ -61,12 +83,6 @@ export function layout(people, meId) {
     all.forEach(n => { if (n.w) n.x += n.pull / n.w; });
     rows.forEach(spread);
   } };
-  // Samo poravnanje ne drži krošnju na okupu: cela grana može da odluta, a da sredine i dalje budu poravnate.
-  // Zato se prvo nađe najzbijeniji raspored, pa se porodice u njemu poravnaju.
-  const springs = [...families.values()].flatMap(f => f.kids.flatMap(k => f.parents.map(p => [p, k, 0])));
-  const at = new Map([...rows.values()].flatMap(row => row.map((n, i) => [n, i])));
-  couples.forEach(([a, b]) => springs.push(at.get(a) < at.get(b) ? [a, b, GAP] : [b, a, GAP]));
-  gather(all, rows, springs);
   settle(60);
 
   const shift = root.x;
@@ -87,6 +103,25 @@ export function layout(people, meId) {
     nodes, root, fill, span: Math.max(...xs) - Math.min(...xs), pairs: [...pairs.values()],
     families: [...families.values()].map(f => ({ parents: f.parents.map(n => n.id), kids: f.kids.map(n => n.id) })),
   };
+}
+
+// Cena rasporeda: ukrštanja linija od roditelja ka deci, i koliko su deca daleko od sredine svojih roditelja.
+const CROSSING = 1;
+function cost(families, couples) {
+  const tiers = new Map(); let sum = 0;
+  for (const f of families.values()) {
+    const from = mean(f.parents.map(n => n.x));
+    for (const k of f.kids) {
+      sum += Math.abs(k.x - from) / GAP;
+      if (!tiers.has(k.gen)) tiers.set(k.gen, []);
+      tiers.get(k.gen).push([from, k.x]);
+    }
+  }
+  for (const t of tiers.values()) for (let i = 0; i < t.length; i++) for (let j = 0; j < i; j++) {
+    if ((t[i][0] - t[j][0]) * (t[i][1] - t[j][1]) < -1) sum += CROSSING;
+  }
+  for (const [a, b] of couples) sum += Math.abs(b.x - a.x) / GAP - 1;
+  return sum;
 }
 
 // Najkraće veze uz zadat redosled i razmak: konveksan problem, pa nema zaglavljivanja i rešenje je uvek isto.
@@ -132,59 +167,74 @@ function spread(row) {
 const rank = p => (p.gender === 'm' ? 0 : p.gender === 'f' ? 2 : 1);
 const born = p => parseInt(p.birth, 10) || Infinity;
 
-function sequence(people, byId, meId) {
-  const seen = new Set(), left = [], right = [];
+// Redosled svih osoba. `choice` su izabrana odstupanja od osnovnog redosleda, a u `options` se upisuju sva moguća:
+// 'kin:ID'  braća i sestre tog pretka (sa potomcima) idu na drugu stranu njegovog partnera,
+// 'law:ID'  rodbina tog partnera ide blizu njega, a ne na ivicu krošnje.
+function sequence(people, byId, meId, choice, options) {
+  const seen = new Set(), queue = [], nearL = [], nearR = [];
+  const may = o => { options.add(o); return choice.has(o); };
   const take = id => (seen.has(id) ? [] : (seen.add(id), [id]));
   const parentsOf = id => [...byId.get(id).parents].sort((a, b) => rank(byId.get(a)) - rank(byId.get(b)));
   const byAge = ids => ids.map(id => byId.get(id)).sort((a, b) => (born(a) === born(b) ? 0 : born(a) - born(b))).map(p => p.id);
   const kidsOf = id => byAge(childrenOf(people, id).map(c => c.id)).filter(c => !seen.has(c));
+  // Partner čija rodbina tek treba da dobije mesto: `near` je mesto blizu njega.
+  const inLaw = (id, dir, near) => { seen.add(id); queue.push([id, dir, byId.get(id).parents.length && may(`law:${id}`) ? near : null]); };
 
-  // Osoba, njeni partneri i svi potomci. Partnerova rodbina ide na spoljnu ivicu krošnje.
-  const down = (id, dir) => {
+  // Osoba, njeni partneri i svi potomci.
+  const down = (id, dir, near) => {
     if (seen.has(id)) return [];
+    const spot = near ?? [];
     const self = take(id), partners = byId.get(id).partners.filter(x => !seen.has(x));
-    partners.forEach(x => { seen.add(x); (dir < 0 ? left : right).push([x, dir]); });
+    partners.forEach(x => inLaw(x, dir, spot));
     const kids = [id, ...partners].flatMap(kidsOf).flatMap(c => down(c, dir));
-    return dir < 0 ? [...partners, ...self, ...kids] : [...self, ...partners, ...kids];
+    const out = dir < 0 ? [...partners, ...self, ...kids] : [...self, ...partners, ...kids];
+    return near ? out : dir < 0 ? [spot, ...out] : [...out, spot];
   };
-  // Preci osobe i njihova rodbina, bez same osobe.
+  const later = [];
+  // Predak: njegova rodbina (kin), a `spare` su braća i sestre koji prelaze na drugu stranu.
+  const side = (id, dir, free) => {
+    const extra = byId.get(id).partners.filter(x => !seen.has(x)), half = [], spot = [];
+    extra.forEach(x => inLaw(x, dir, spot));
+    const [l, mid, r] = above(id, dir, ps => ps.flatMap(kidsOf).flatMap(c => down(c, dir)));
+    const flip = free && mid.length && may(`kin:${id}`);
+    later.push(() => half.push(...[id, ...extra].flatMap(kidsOf).flatMap(c => down(c, dir))));
+    return { id, extra: dir < 0 ? [spot, ...extra] : [...extra, spot], half, kin: flip ? [...l, ...r] : [...l, ...mid, ...r], spare: flip ? mid : [] };
+  };
+  // Preci osobe i njihova rodbina, bez same osobe: [levo, sredina, desno].
   const above = (id, dir, middle) => {
-    const ps = parentsOf(id);
+    const ps = parentsOf(id), core = id === meId;
     const f = ps.length > 1 || dir < 0 ? ps[0] : undefined;
     const m = ps.length > 1 ? ps[1] : dir < 0 ? undefined : ps[0];
     [f, m].forEach(x => x && seen.add(x));
-    const l = f ? side(f, -1) : [], r = m ? side(m, 1) : [];
-    return [...l, ...middle(ps), ...r];
+    const free = f && m && !core;
+    const L = f && side(f, -1, free), R = m && side(m, 1, free);
+    return [
+      [...(L ? L.kin : []), ...(R ? R.spare : []), core ? nearL : [], ...(L ? [...L.extra, L.half, f] : [])],
+      middle(ps),
+      [...(R ? [m, R.half, ...R.extra] : []), core ? nearR : [], ...(L ? L.spare : []), ...(R ? R.kin : [])],
+    ];
   };
-  // Predak: rodbina ide ka spolja, a on ostaje uz svog partnera.
-  const side = (id, dir) => {
-    const extra = byId.get(id).partners.filter(x => !seen.has(x));
-    extra.forEach(x => { seen.add(x); (dir < 0 ? left : right).push([x, dir]); });
-    const kin = above(id, dir, ps => ps.flatMap(kidsOf).flatMap(c => down(c, dir)));
-    const half = [];
-    later.push(() => half.push(...[id, ...extra].flatMap(kidsOf).flatMap(c => down(c, dir))));
-    return dir < 0 ? [...kin, ...extra, half, id] : [id, half, ...extra, ...kin];
-  };
-  const later = [];
 
   seen.add(meId);
   const core = above(meId, -1, ps => {
     // Stariji su levo od tebe, mlađi desno. Tvoj partner je odmah do tebe.
     const sibs = byAge([...new Set(ps.flatMap(kidsOf))]);
     const mine = born(byId.get(meId)), older = sibs.filter(s => born(byId.get(s)) < mine && mine !== Infinity);
-    const l = older.flatMap(s => down(s, -1));
+    const l = older.flatMap(s => down(s, -1, nearL));
     seen.delete(meId);
-    const me = down(meId, 1);
-    return [...l, ...me, ...sibs.flatMap(s => down(s, 1))];
+    const me = down(meId, 1, nearR);
+    return [...l, ...me, ...sibs.flatMap(s => down(s, 1, nearR))];
   });
-  later.forEach(f => f());
+  const settleLater = () => { while (later.length) later.shift()(); };
+  settleLater();
   // Tazbina i ostali preko partnera, dokle god ih ima.
   const outer = { l: [], r: [] };
-  while (left.length || right.length) {
-    const [id, dir] = (left.length ? left : right).shift();
+  while (queue.length) {
+    const [id, dir, near] = queue.shift();
     const kin = above(id, dir, ps => ps.flatMap(kidsOf).flatMap(c => down(c, dir)));
-    later.splice(0).forEach(f => f());
-    dir < 0 ? outer.l.unshift(...kin) : outer.r.push(...kin);
+    settleLater();
+    if (near) near.push(...kin);
+    else if (dir < 0) outer.l.unshift(...kin); else outer.r.push(...kin);
   }
   return [...outer.l, ...core, ...outer.r, ...people.map(p => p.id)].flat(Infinity);
 }
