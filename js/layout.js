@@ -46,7 +46,7 @@ export function layout(people, meId) {
   }
   const couples = people.flatMap(p => p.partners.filter(x => x > p.id && nodes.has(x) && nodes.has(p.id)).map(x => [nodes.get(p.id), nodes.get(x)]));
   const all = [...nodes.values()];
-  for (let it = 0; it < 400; it++) {
+  const settle = times => { for (let it = 0; it < times; it++) {
     all.forEach(n => { n.pull = 0; n.w = 0; });
     const pull = (n, d, w) => { n.pull += d * w; n.w += w; };
     for (const f of families.values()) {
@@ -60,7 +60,14 @@ export function layout(people, meId) {
     }
     all.forEach(n => { if (n.w) n.x += n.pull / n.w; });
     rows.forEach(spread);
-  }
+  } };
+  // Samo poravnanje ne drži krošnju na okupu: cela grana može da odluta, a da sredine i dalje budu poravnate.
+  // Zato se prvo nađe najzbijeniji raspored, pa se porodice u njemu poravnaju.
+  const springs = [...families.values()].flatMap(f => f.kids.flatMap(k => f.parents.map(p => [p, k, 0])));
+  const at = new Map([...rows.values()].flatMap(row => row.map((n, i) => [n, i])));
+  couples.forEach(([a, b]) => springs.push(at.get(a) < at.get(b) ? [a, b, GAP] : [b, a, GAP]));
+  gather(all, rows, springs);
+  settle(60);
 
   const shift = root.x;
   all.forEach(n => { n.x -= shift; n.y = -n.gen * ROW; });
@@ -70,10 +77,42 @@ export function layout(people, meId) {
   const pair = (a, b) => pairs.set([a.id, b.id].sort().join(), [a.id, b.id]);
   couples.forEach(([a, b]) => pair(a, b));
   for (const f of families.values()) if (f.parents.length > 1) pair(f.parents[0], f.parents[1]);
+  // Prazna mesta između suseda u liniji: tu raste samo lišće, da krošnja ostane cela.
+  const fill = [...rows.values()].flatMap(row => row.slice(1).flatMap((b, i) => {
+    const a = row[i], n = Math.round((b.x - a.x) / GAP) - 1;
+    return n > 6 ? [] : Array.from({ length: Math.max(0, n) }, (_, k) => ({ id: `${a.id}+${k}`, a: a.id, b: b.id, t: (k + 1) / (n + 1) }));
+  }));
+  const xs = all.map(n => n.x);
   return {
-    nodes, root, pairs: [...pairs.values()],
+    nodes, root, fill, span: Math.max(...xs) - Math.min(...xs), pairs: [...pairs.values()],
     families: [...families.values()].map(f => ({ parents: f.parents.map(n => n.id), kids: f.kids.map(n => n.id) })),
   };
+}
+
+// Najkraće veze uz zadat redosled i razmak: konveksan problem, pa nema zaglavljivanja i rešenje je uvek isto.
+// Ubrzani gradijentni korak (FISTA), posle kog svaka linija vraća redosled i razmak.
+function gather(all, rows, springs) {
+  const degree = new Map(all.map(n => [n, 0]));
+  for (const [a, b] of springs) { degree.set(a, degree.get(a) + 1); degree.set(b, degree.get(b) + 1); }
+  const step = 1 / (2 * Math.max(1, ...degree.values()));
+  all.forEach(n => { n.was = n.x; });
+  for (let it = 0, t = 1; it < 3000; it++) {
+    all.forEach(n => { n.force = 0; });
+    for (const [a, b, rest] of springs) { const d = b.x - a.x - rest; a.force += d; b.force -= d; }
+    all.forEach(n => { n.x += n.force * step; });
+    rows.forEach(spread);
+    const t2 = (1 + Math.sqrt(1 + 4 * t * t)) / 2, k = (t - 1) / t2;
+    let most = 0, along = 0;
+    for (const n of all) {
+      const now = n.x, d = now - n.was;
+      most = Math.max(most, Math.abs(d)); along += d * n.force;
+      n.was = now; n.x = now + d * k;
+    }
+    // Zalet se prekida kad krene u pogrešnu stranu.
+    t = along < 0 ? 1 : t2;
+    if (most < .02) break;
+  }
+  all.forEach(n => { n.x = n.was; });
 }
 
 // Najmanje pomeranje koje čuva redosled i razmak GAP (izotona regresija).

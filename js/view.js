@@ -270,6 +270,14 @@ export class TreeView {
             size * (.75 + r() * .5) * p.g, r() * 6.283);
         }
       }
+      for (const f of this.lay.fill ?? []) {
+        const a = this.pos.get(f.a), b = this.pos.get(f.b), r = rng(f.id + salt), set = this.sprites[this.side(f.t < .5 ? f.a : f.b)][shade];
+        for (let i = 0; i < count; i++) {
+          const q = r() * 6.283, d = Math.sqrt(r()) * spread;
+          stamp(set[i % 3], a.x + (b.x - a.x) * f.t + Math.cos(q) * d, a.y + (b.y - a.y) * f.t + Math.sin(q) * d - 10,
+            size * (.75 + r() * .5) * Math.min(a.g, b.g), r() * 6.283);
+        }
+      }
     };
     foliage(0, 6, 120, 300, 'b');
     const links = this.links();
@@ -298,7 +306,7 @@ export class TreeView {
   thick(n) { return 7 + 5.5 * Math.sqrt(n.size ?? 1); }
 
   paintTrunk(c) {
-    const top = this.pos.get(this.lay.root.id), g = this.groundY(), w = Math.min(120, this.thick(this.lay.root) * 1.5);
+    const top = this.pos.get(this.lay.root.id), g = this.groundY(), w = Math.min(190, Math.max(this.thick(this.lay.root) * 1.5, (this.lay.span ?? 0) * .045));
     c.fillStyle = '#9dbb74';
     c.beginPath(); c.ellipse(0, g + 70, 520 + w * 5, 90, 0, 0, 6.283); c.fill();
     c.fillStyle = '#86a95f';
