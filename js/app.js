@@ -126,7 +126,7 @@ function openPerson(id, move = true) {
       id !== tree.meId && h('button', { type: 'button', class: 'link danger', onclick: () => removePerson(id) }, 'Ukloni')),
     h('section', {}, h('h3', {}, mine.length ? `Album (${mine.length})` : 'Album'),
       mine.length ? thumbs(mine, pageBy, p => album.open(id, p.id)) : h('p', { class: 'quiet' }, 'Album je prazan. Dodaj sliku, napiši ili snimi sećanje.'),
-      h('button', { type: 'button', class: 'primary', onclick: () => album.open(id, null) }, 'Dodaj u album')),
+      h('button', { type: 'button', class: 'primary', onclick: () => album.open(id, null) }, self ? 'Dodaj sećanje o sebi' : 'Dodaj sećanje o osobi')),
     canEditTree() && h('section', {}, h('h3', {}, 'Dodaj u porodicu'),
       h('div', { class: 'chips' }, relatives.map(([label, rel, g]) =>
         h('button', { type: 'button', class: 'chip', onclick: () => addRelative(id, rel, g, label) }, `+ ${label}`)))),
