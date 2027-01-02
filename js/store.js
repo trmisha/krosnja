@@ -2,6 +2,7 @@
 // na nalog (cloud.js) kada je Supabase podešen, inače u pregledač (local.js).
 import * as local from './local.js';
 import * as cloud from './cloud.js';
+import { cleanDate } from './dates.js';
 
 export const online = cloud.configured;
 const db = online ? cloud : local;
@@ -30,7 +31,7 @@ export async function exportAll() {
   const people = [];
   for (const p of tree.people) people.push(p.full ? { ...p, full: add(await db.photoBlob(p.full)) } : p);
   for (const p of await db.loadPages()) {
-    const out = { personId: p.personId, tagged: p.tagged, question: p.question, text: p.text, created: p.created, authorPerson: p.authorPerson, memoryType: p.memoryType };
+    const out = { personId: p.personId, tagged: p.tagged, date: p.date, question: p.question, text: p.text, created: p.created, authorPerson: p.authorPerson, memoryType: p.memoryType };
     for (const kind of KINDS) {
       if (!p[kind] && !p[`${kind}Path`]) continue;
       out[kind] = add(await db.blobOf(p, kind));
@@ -79,6 +80,7 @@ export async function importAll(file) {
     return {
       id: crypto.randomUUID(), personId: p.personId, author: null,
       tagged: [...new Set(refs(p.tagged))].filter(x => x !== p.personId),
+      date: cleanDate(str(p.date)),
       authorPerson: ids.has(p.authorPerson) ? p.authorPerson : null, question: str(p.question), text: str(p.text),
       created: Number(p.created) || Date.now(), photo: v2 ? cut(p.photo) : null,
       memory, memoryType: memory ? (p.memoryType === 'video' ? 'video' : 'audio') : null,

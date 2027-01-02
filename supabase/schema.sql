@@ -48,6 +48,9 @@ alter table public.stories add column if not exists author uuid references auth.
 alter table public.stories add column if not exists author_person text;
 -- Označene osobe: strana se vidi i u njihovim albumima.
 alter table public.stories add column if not exists tagged text[] not null default '{}';
+-- Kada se dogodilo: '1962', '1962-07' ili '1962-07-14'. Prazno ako se ne zna.
+alter table public.stories add column if not exists happened text not null default ''
+  check (happened ~ '^([0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?)?$');
 create index if not exists stories_person on public.stories (tree_id, person_id);
 
 -- Članovi porodice sa svojim nalogom. person_id je osoba u krošnji koja je taj član.
@@ -177,7 +180,7 @@ grant select, delete on public.trees to authenticated;
 grant insert (id, owner, name, me_id) on public.trees to authenticated;
 grant update (name, me_id, version, updated_at) on public.trees to authenticated;
 grant update (pos, data) on public.people to authenticated;
-grant update (question, body, audio_path, photo_path, media_type, tagged) on public.stories to authenticated;
+grant update (question, body, audio_path, photo_path, media_type, tagged, happened) on public.stories to authenticated;
 grant select, delete on public.members to authenticated;
 grant update (role) on public.members to authenticated;
 grant select, insert, delete on public.invites to authenticated;
@@ -248,10 +251,10 @@ begin
   delete from public.people where tree_id = p_tree and id = any (p_delete);
 
   if p_stories is not null then
-    insert into public.stories (tree_id, id, person_id, question, body, audio_path, photo_path, media_type, created, kind, author_person, tagged)
+    insert into public.stories (tree_id, id, person_id, question, body, audio_path, photo_path, media_type, created, kind, author_person, tagged, happened)
       select p_tree, x->>'id', x->>'person_id', x->>'question', x->>'body', x->>'audio_path', x->>'photo_path', x->>'media_type', (x->>'created')::bigint,
         coalesce(x->>'kind', 'album'), x->>'author_person',
-        array(select jsonb_array_elements_text(coalesce(x->'tagged', '[]')))
+        array(select jsonb_array_elements_text(coalesce(x->'tagged', '[]'))), coalesce(x->>'happened', '')
       from jsonb_array_elements(p_stories) x;
   end if;
   return v;

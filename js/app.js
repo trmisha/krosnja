@@ -5,6 +5,7 @@ import { TreeView } from './view.js';
 import { h, shareBox, fullName, years, initials } from './ui.js';
 import { resize, cropper, showPhoto } from './photo.js';
 import { createAlbum, thumbs } from './album.js';
+import { byDate } from './dates.js';
 import { familyForm, subset } from './family.js';
 
 const $ = s => document.querySelector(s);
@@ -37,7 +38,7 @@ async function guard(work) {
 }
 
 // Album osobe: strane iz njenog albuma i one na kojima je označena.
-const pagesOf = id => pages.filter(p => p.personId === id || p.tagged.includes(id)).sort((a, b) => a.created - b.created);
+const pagesOf = id => pages.filter(p => p.personId === id || p.tagged.includes(id)).sort(byDate);
 // Strane koje ostaju uz date osobe. Ako vlasnik albuma nije među njima, strana prelazi kod prve označene.
 const pagesFor = ids => pages.flatMap(p => {
   const on = [p.personId, ...p.tagged].filter(x => ids.has(x));

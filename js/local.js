@@ -30,7 +30,7 @@ async function run(stores, mode, fn) {
 export const loadTree = () => run(['kv'], 'readonly', t => t.objectStore('kv').get('tree'));
 export const saveTree = tree => run(['kv'], 'readwrite', t => t.objectStore('kv').put(tree, 'tree'));
 // Uspomene snimljene pre albuma imale su samo polje `audio`.
-const page = ({ audio, ...s }) => ({ author: null, authorPerson: null, tagged: [], photo: null, memory: audio ?? null, memoryType: audio ? 'audio' : null, ...s });
+const page = ({ audio, ...s }) => ({ author: null, authorPerson: null, tagged: [], date: '', photo: null, memory: audio ?? null, memoryType: audio ? 'audio' : null, ...s });
 export const loadPages = async () => (await run(['stories'], 'readonly', t => t.objectStore('stories').getAll())).map(page);
 export const savePage = async p => { await run(['stories'], 'readwrite', t => t.objectStore('stories').put(p)); return p; };
 export const deletePage = p => run(['stories'], 'readwrite', t => t.objectStore('stories').delete(p.id));

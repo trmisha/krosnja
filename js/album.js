@@ -3,6 +3,7 @@ import * as store from './store.js';
 import { h, fullName, initials, shareBox } from './ui.js';
 import { resize } from './photo.js';
 import { memoryField } from './recorder.js';
+import { dateField, dateText } from './dates.js';
 import { tagField } from './tags.js';
 import { ABOUT_PERSON, ABOUT_PHOTO, FOR_LIVING, FOR_GONE } from './questions.js';
 
@@ -30,8 +31,8 @@ export const thumbs = (pages, by, open) => h('div', { class: 'thumbs' }, pages.m
   const mark = has(p, 'memory') && h('i', { title: p.memoryType === 'video' ? 'Video sećanje' : 'Audio sećanje' });
   if (mark) mark.innerHTML = ICON[p.memoryType] ?? ICON.audio;
   const a = by(p), sign = signature(p, a);
-  return h('button', { type: 'button', class: 'thumb', 'aria-label': [`Strana ${i + 1}: ${p.question || p.text || 'slika'}`, sign].filter(Boolean).join('. '), onclick: () => open(p) },
-    h('span', { class: 'pic' }, has(p, 'photo') ? fill(h('img', { alt: '' }), p, 'photo') : h('span', {}, p.question || p.text || 'Sećanje'), mark),
+  return h('button', { type: 'button', class: 'thumb', 'aria-label': [`Strana ${i + 1}: ${p.question || p.text || 'slika'}`, p.date && dateText(p.date), sign].filter(Boolean).join('. '), onclick: () => open(p) },
+    h('span', { class: 'pic' }, has(p, 'photo') ? fill(h('img', { alt: '' }), p, 'photo') : h('span', {}, p.question || p.text || 'Sećanje'), mark, p.date && h('time', {}, `${p.date.slice(0, 4)}.`)),
     sign && h('span', { class: 'sign' }, face(a), h('span', {}, a ? a.first || fullName(a) : 'Član porodice')));
 }));
 
@@ -97,7 +98,7 @@ export function createAlbum({ toast, guard, pagesOf, person, people, kin, by, me
         can.edit(p) && h('button', { type: 'button', class: 'link', onclick: () => edit(p) }, 'Izmeni'),
         can.remove(p) && h('button', { type: 'button', class: 'link danger', onclick: () => remove(p) }, 'Obriši'), x()),
       h('article', { class: `leaf${photo ? '' : ' nophoto'}` }, photo,
-        h('div', { class: 'words' }, sign && h('p', { class: 'by' }, face(by(p)), sign), p.question && h('h3', {}, p.question), p.text && h('p', {}, p.text), links(p),
+        h('div', { class: 'words' }, sign && h('p', { class: 'by' }, face(by(p)), sign), p.question && h('h3', {}, p.question), p.date && h('p', { class: 'date' }, dateText(p.date)), p.text && h('p', {}, p.text), links(p),
           (media || can.edit(p) || can.link) && h('section', { class: 'memory' }, h('h4', {}, 'Sećanje'), media || [
             h('p', { class: 'quiet' }, 'Ova strana još nema snimljeno sećanje.'),
             can.edit(p) && h('div', { class: 'tools' }, h('button', { type: 'button', class: 'ghost', onclick: () => edit(p) }, 'Snimi ili dodaj ovde')),
@@ -141,7 +142,7 @@ export function createAlbum({ toast, guard, pagesOf, person, people, kin, by, me
 
   /* Uređivanje */
   function edit(prev) {
-    const p = prev ? { ...prev } : { id: crypto.randomUUID(), personId: who, tagged: [], ...me(), question: '', text: '', created: Date.now(), photo: null, memory: null, memoryType: null };
+    const p = prev ? { ...prev } : { id: crypto.randomUUID(), personId: who, tagged: [], date: '', ...me(), question: '', text: '', created: Date.now(), photo: null, memory: null, memoryType: null };
     const mine = [], url = b => { const u = URL.createObjectURL(b); mine.push(u); return u; };
     const touch = () => { dirty = true; };
     let stopField;
@@ -186,11 +187,15 @@ export function createAlbum({ toast, guard, pagesOf, person, people, kin, by, me
     });
     stopField = field.stop;
 
+    const when = dateField(p.date, touch);
     const tags = tagField({ tagged: p.tagged.filter(person), people: people().filter(x => x.id !== p.personId), person, kin, face, onchange: ids => { p.tagged = ids; touch(); } });
 
     async function submit() {
       p.question = title.value.trim(); p.text = text.value.trim();
       if (!has(p, 'photo') && !has(p, 'memory') && !p.text) return toast('Dodaj sliku, tekst ili sećanje pre čuvanja.');
+      const date = when.read();
+      if (date === null) { when.focus(); return toast('Proveri godinu. Upiši sve četiri cifre, na primer 1984. Datum ne može da bude u budućnosti.'); }
+      p.date = date;
       busy = save.disabled = true; save.textContent = 'Čuvam…';
       let result;
       const done = await guard(async () => { result = await store.savePage(p, prev); });
@@ -206,7 +211,7 @@ export function createAlbum({ toast, guard, pagesOf, person, people, kin, by, me
     show(
       h('header', { class: 'ahead' }, h('h2', {}, `${prev ? 'Izmena strane' : 'Nova strana'}: ${fullName(person(p.personId))}`), x()),
       h('div', { class: 'leaf edit' }, photoBox, h('div', { class: 'words' },
-        h('div', {}, h('label', {}, 'Naslov ili pitanje', title), h('button', { type: 'button', class: 'link', onclick: suggest }, 'Predloži pitanje')),
+        h('div', {}, h('label', {}, 'Naslov ili pitanje', title), h('button', { type: 'button', class: 'link', onclick: suggest }, 'Predloži pitanje')), when.el,
         h('label', {}, 'Tekst', text), tags, field.el)),
       h('footer', { class: 'afoot' }, save,
         h('button', { type: 'button', class: 'ghost', onclick: () => { if (mayLeave()) { dirty = false; pagesOf(who).length ? read() : box.close(); } } }, 'Odustani')));

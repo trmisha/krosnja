@@ -105,6 +105,7 @@ function toRow(p, prev) {
   if (p.photoPath || prev?.photoPath) r.photo_path = p.photoPath ?? null;
   if ('audio_path' in r && (p.memoryType === 'video' || prev?.memoryType === 'video')) r.media_type = p.memoryType;
   if (p.tagged?.length || prev?.tagged?.length) r.tagged = p.tagged;
+  if (p.date || prev?.date) r.happened = p.date;
   return r;
 }
 
@@ -115,7 +116,7 @@ export async function loadPages() {
 }
 const fromRow = r => ({
   id: r.id, author: r.author ?? null, authorPerson: r.author_person ?? null,
-  personId: r.person_id, tagged: r.tagged ?? [], question: r.question, text: r.body, created: r.created,
+  personId: r.person_id, tagged: r.tagged ?? [], date: r.happened ?? '', question: r.question, text: r.body, created: r.created,
   photoPath: r.photo_path ?? null, memoryPath: r.audio_path, memoryType: r.audio_path ? r.media_type ?? 'audio' : null,
 });
 
@@ -267,8 +268,8 @@ export async function replaceAll(tree, pages) {
     const { error } = await sb.from('stories').select('photo_path').limit(1);
     if (error) throw error.code === '42703' ? new Error('needs_upgrade') : new Error(error.message);
   }
-  if (pages.some(p => p.tagged?.length)) {
-    const { error } = await sb.from('stories').select('tagged').limit(1);
+  if (pages.some(p => p.tagged?.length || p.date)) {
+    const { error } = await sb.from('stories').select('tagged,happened').limit(1);
     if (error) throw error.code === '42703' ? new Error('needs_upgrade') : new Error(error.message);
   }
   const old = last ? [...(await loadPages()).flatMap(pathsOf), ...(await loadTree()).people.map(p => p.full).filter(Boolean)] : [];
