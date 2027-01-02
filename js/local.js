@@ -30,7 +30,7 @@ async function run(stores, mode, fn) {
 export const loadTree = () => run(['kv'], 'readonly', t => t.objectStore('kv').get('tree'));
 export const saveTree = tree => run(['kv'], 'readwrite', t => t.objectStore('kv').put(tree, 'tree'));
 // Uspomene snimljene pre albuma imale su samo polje `audio`.
-const page = ({ audio, ...s }) => ({ author: null, authorPerson: null, photo: null, memory: audio ?? null, memoryType: audio ? 'audio' : null, ...s });
+const page = ({ audio, ...s }) => ({ author: null, authorPerson: null, tagged: [], photo: null, memory: audio ?? null, memoryType: audio ? 'audio' : null, ...s });
 export const loadPages = async () => (await run(['stories'], 'readonly', t => t.objectStore('stories').getAll())).map(page);
 export const savePage = async p => { await run(['stories'], 'readwrite', t => t.objectStore('stories').put(p)); return p; };
 export const deletePage = p => run(['stories'], 'readwrite', t => t.objectStore('stories').delete(p.id));
@@ -42,6 +42,7 @@ export const photoBlob = ref => run(['kv'], 'readonly', t => t.objectStore('kv')
 export const photoUrl = async ref => URL.createObjectURL(await photoBlob(ref));
 export const dropPhoto = ref => run(['kv'], 'readwrite', t => t.objectStore('kv').delete(ref));
 export const forgetPages = async pages => { for (const p of pages) await deletePage(p); };
+export const movePages = async pages => { for (const p of pages) await savePage(p); };
 export const access = () => ({ role: 'owner', person: null, trees: [], members: [], uid: null });
 // Linkovi za sećanje postoje samo uz nalog.
 export const loadLinks = async () => [];

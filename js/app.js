@@ -36,7 +36,13 @@ async function guard(work) {
   }
 }
 
-const pagesOf = id => pages.filter(p => p.personId === id).sort((a, b) => a.created - b.created);
+// Album osobe: strane iz njenog albuma i one na kojima je označena.
+const pagesOf = id => pages.filter(p => p.personId === id || p.tagged.includes(id)).sort((a, b) => a.created - b.created);
+// Strane koje ostaju uz date osobe. Ako vlasnik albuma nije među njima, strana prelazi kod prve označene.
+const pagesFor = ids => pages.flatMap(p => {
+  const on = [p.personId, ...p.tagged].filter(x => ids.has(x));
+  return on.length ? [{ ...p, personId: on[0], tagged: on.slice(1) }] : [];
+});
 
 function refresh() {
   byId = index(tree.people); paths = pathsFrom(tree.people, tree.meId);
@@ -93,7 +99,8 @@ const pageBy = p => p.authorPerson && byId.get(p.authorPerson);
 const canEditPage = p => !store.online || (p.author ? p.author === store.access().uid : p.authorPerson ? p.authorPerson === myPerson() : canEditTree());
 
 const album = createAlbum({
-  toast, guard, pagesOf, person: id => byId.get(id),
+  toast, guard, pagesOf, person: id => byId.get(id), people: () => tree.people, kin: id => (id === tree.meId ? 'ti' : kin(id)),
+  moved: id => openPerson(id),
   by: pageBy, me: () => ({ author: store.access().uid, authorPerson: myPerson() }),
   can: {
     // Stranu menja samo ko ju je dodao, a vlasnik krošnje može da je obriše. Isto važi i u bazi.
@@ -101,8 +108,8 @@ const album = createAlbum({
     remove: p => canEditPage(p) || isOwner(),
     get link() { return isOwner(); },
   },
-  saved: p => { pages = [...pages.filter(x => x.id !== p.id), p]; refresh(); openPerson(p.personId, false); },
-  removed: p => { pages = pages.filter(x => x.id !== p.id); refresh(); openPerson(p.personId, false); },
+  saved: (p, who) => { pages = [...pages.filter(x => x.id !== p.id), p]; refresh(); openPerson(who, false); },
+  removed: (p, who) => { pages = pages.filter(x => x.id !== p.id); refresh(); openPerson(who, false); },
 });
 
 function openPerson(id, move = true) {
@@ -298,12 +305,13 @@ async function removePerson(id) {
     toast('Ova osoba ima nalog u krošnji, pa ne može da se ukloni.');
     return;
   }
-  const own = pagesOf(id);
-  if (!confirm(`Ukloniti osobu ${fullName(p)}${own.length ? ` i ceo njen album (strana: ${own.length})` : ''}? Ovo ne može da se vrati.`)) return;
-  const kept = pages;
-  pages = pages.filter(p => p.personId !== id);
+  const kept = pages, left = pagesFor(new Set(rest.map(x => x.id))), ids = new Set(left.map(x => x.id));
+  const own = pages.filter(x => !ids.has(x.id)), shared = pages.filter(x => x.personId === id && ids.has(x.id)).length;
+  if (!confirm(`Ukloniti osobu ${fullName(p)}${own.length ? ` i strane iz njenog albuma (${own.length})` : ''}?${shared ? ` Strane na kojima je još neko označen (${shared}) ostaju u njihovim albumima.` : ''} Ovo ne može da se vrati.`)) return;
+  pages = left;
   if (!await commit(t => { t.people = rest; })) { pages = kept; return; }
-  store.forgetPages(own).catch(e => console.warn(e));
+  const moved = left.filter(x => kept.some(y => y.id === x.id && (y.personId === id || y.tagged.includes(id))));
+  Promise.all([store.forgetPages(own), store.movePages(moved)]).catch(e => console.warn(e));
   closePanel();
   if (p.full) store.dropPhoto(p.full).catch(e => console.warn(e));
 }
@@ -333,9 +341,9 @@ function newFamily() {
   if (!$('#panel').hidden) closePanel();
   const me = byId.has(myPerson()) ? myPerson() : tree.meId;
   picking = familyForm({
-    tree, me, kin, toast, pageCount: id => pagesOf(id).length, mark: ids => view.mark(ids),
+    tree, me, kin, toast, pagesFor, mark: ids => view.mark(ids),
     create: ({ name, ids, albums }) => guard(async () => {
-      await store.createFamily({ name, meId: me, people: subset(tree.people, ids), pages: albums ? pages.filter(p => ids.has(p.personId)) : [] });
+      await store.createFamily({ name, meId: me, people: subset(tree.people, ids), pages: albums ? pagesFor(ids) : [] });
       location.reload();
       await new Promise(() => {}); // forma ostaje zaključana dok se nova porodica ne otvori
     }),

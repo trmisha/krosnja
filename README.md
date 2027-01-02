@@ -25,5 +25,6 @@ GitHub: Settings → Pages → Deploy from a branch → `main`, `/ (root)`.
 - `js/photo.js`: smanjivanje slika, isečak za krug i prikaz cele slike
 - `js/recorder.js`: snimanje glasa i videa
 - `js/album.js`: albumi: slika, tekst i sećanje (audio ili video)
+- `js/tags.js`: označavanje osoba na strani, da se vidi i u njihovim albumima
 
 Podaci o porodici ne nalaze se u ovom repozitorijumu, već u Supabase bazi, gde krošnju vide samo njen vlasnik i članovi koje je pozvao. Dok `js/config.js` nije popunjen, čuvaju se samo u pregledaču.

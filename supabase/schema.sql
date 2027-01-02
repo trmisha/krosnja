@@ -46,6 +46,8 @@ alter table public.stories add column if not exists media_type text;
 alter table public.stories add column if not exists kind text not null default 'album' check (kind in ('album', 'about'));
 alter table public.stories add column if not exists author uuid references auth.users (id) on delete set null;
 alter table public.stories add column if not exists author_person text;
+-- Označene osobe: strana se vidi i u njihovim albumima.
+alter table public.stories add column if not exists tagged text[] not null default '{}';
 create index if not exists stories_person on public.stories (tree_id, person_id);
 
 -- Članovi porodice sa svojim nalogom. person_id je osoba u krošnji koja je taj član.
@@ -175,7 +177,7 @@ grant select, delete on public.trees to authenticated;
 grant insert (id, owner, name, me_id) on public.trees to authenticated;
 grant update (name, me_id, version, updated_at) on public.trees to authenticated;
 grant update (pos, data) on public.people to authenticated;
-grant update (question, body, audio_path, photo_path, media_type) on public.stories to authenticated;
+grant update (question, body, audio_path, photo_path, media_type, tagged) on public.stories to authenticated;
 grant select, delete on public.members to authenticated;
 grant update (role) on public.members to authenticated;
 grant select, insert, delete on public.invites to authenticated;
@@ -246,15 +248,38 @@ begin
   delete from public.people where tree_id = p_tree and id = any (p_delete);
 
   if p_stories is not null then
-    insert into public.stories (tree_id, id, person_id, question, body, audio_path, photo_path, media_type, created, kind, author_person)
+    insert into public.stories (tree_id, id, person_id, question, body, audio_path, photo_path, media_type, created, kind, author_person, tagged)
       select p_tree, x->>'id', x->>'person_id', x->>'question', x->>'body', x->>'audio_path', x->>'photo_path', x->>'media_type', (x->>'created')::bigint,
-        coalesce(x->>'kind', 'album'), x->>'author_person'
+        coalesce(x->>'kind', 'album'), x->>'author_person',
+        array(select jsonb_array_elements_text(coalesce(x->'tagged', '[]')))
       from jsonb_array_elements(p_stories) x;
   end if;
   return v;
 end $$;
 revoke all on function public.save_tree(uuid, text, text, int, jsonb, text[], jsonb) from public, anon;
 grant execute on function public.save_tree(uuid, text, text, int, jsonb, text[], jsonb) to authenticated;
+
+-- Kad se ukloni osoba, strane iz njenog albuma na kojima je još neko označen prelaze kod prvog od njih, a ostale se brišu.
+create or replace function public.keep_tagged_pages() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  update public.stories s set person_id = heir.id
+  from (
+    select distinct on (q.id) q.id as story, p.id
+    from public.stories q cross join lateral unnest(q.tagged) with ordinality x (id, n)
+    join public.people p on p.tree_id = q.tree_id and p.id = x.id
+    where q.tree_id = old.tree_id and q.person_id = old.id and x.id <> old.id
+    order by q.id, x.n
+  ) heir
+  where s.tree_id = old.tree_id and s.id = heir.story;
+  update public.stories set tagged = array_remove(array_remove(tagged, old.id), person_id)
+  where tree_id = old.tree_id and (old.id = any (tagged) or person_id = any (tagged));
+  return old;
+end $$;
+revoke all on function public.keep_tagged_pages() from public, anon, authenticated;
+drop trigger if exists people_keep_tagged_pages on public.people;
+create trigger people_keep_tagged_pages before delete on public.people for each row execute function public.keep_tagged_pages();
 
 -- Slike i snimci: privatan prostor. Svaka krošnja ima svoj folder.
 insert into storage.buckets (id, name, public, file_size_limit)

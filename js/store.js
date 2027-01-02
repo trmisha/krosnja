@@ -6,7 +6,7 @@ import * as cloud from './cloud.js';
 export const online = cloud.configured;
 const db = online ? cloud : local;
 
-export const { loadTree, saveTree, loadPages, savePage, deletePage, forgetPages, access, urlOf, savePhoto, photoUrl, photoBlob, dropPhoto, loadLinks, linkOf, createLink, cancelLink } = db;
+export const { loadTree, saveTree, loadPages, savePage, deletePage, forgetPages, movePages, access, urlOf, savePhoto, photoUrl, photoBlob, dropPhoto, loadLinks, linkOf, createLink, cancelLink } = db;
 
 export const { createFamily, pickTree, inviteFor, createInvite, cancelInvite, refreshMembers, setRole, removeMember, readInvite, acceptInvite } = cloud;
 
@@ -30,7 +30,7 @@ export async function exportAll() {
   const people = [];
   for (const p of tree.people) people.push(p.full ? { ...p, full: add(await db.photoBlob(p.full)) } : p);
   for (const p of await db.loadPages()) {
-    const out = { personId: p.personId, question: p.question, text: p.text, created: p.created, authorPerson: p.authorPerson, memoryType: p.memoryType };
+    const out = { personId: p.personId, tagged: p.tagged, question: p.question, text: p.text, created: p.created, authorPerson: p.authorPerson, memoryType: p.memoryType };
     for (const kind of KINDS) {
       if (!p[kind] && !p[`${kind}Path`]) continue;
       out[kind] = add(await db.blobOf(p, kind));
@@ -78,6 +78,7 @@ export async function importAll(file) {
     const memory = v2 ? cut(p.memory) : p.audio ? dataUrlToBlob(p.audio) : null;
     return {
       id: crypto.randomUUID(), personId: p.personId, author: null,
+      tagged: [...new Set(refs(p.tagged))].filter(x => x !== p.personId),
       authorPerson: ids.has(p.authorPerson) ? p.authorPerson : null, question: str(p.question), text: str(p.text),
       created: Number(p.created) || Date.now(), photo: v2 ? cut(p.photo) : null,
       memory, memoryType: memory ? (p.memoryType === 'video' ? 'video' : 'audio') : null,

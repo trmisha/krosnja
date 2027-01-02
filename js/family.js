@@ -38,7 +38,7 @@ export function exclude(people, ids, id, me) {
 }
 
 // Forma za panel. `mark(ids)` prikazuje izbor u krošnji, `create` pravi porodicu.
-export function familyForm({ tree, me, kin, pageCount, toast, mark, create }) {
+export function familyForm({ tree, me, kin, pagesFor, toast, mark, create }) {
   const people = tree.people, mine = people.find(p => p.id === me), partner = people.find(p => p.id === mine.partners[0]);
   const near = [...pathsFrom(people, me).keys()].map(id => people.find(p => p.id === id));
   let ids = closeFamily(people, me);
@@ -51,7 +51,7 @@ export function familyForm({ tree, me, kin, pageCount, toast, mark, create }) {
 
   function draw() {
     for (const [id, box] of boxes) box.checked = ids.has(id);
-    const n = [...ids].reduce((s, id) => s + pageCount(id), 0);
+    const n = pagesFor(ids).length;
     albumRow.hidden = !n; albumText.textContent = `Prenesi i njihove albume (strana: ${n})`;
     save.textContent = `Kreiraj porodicu (osoba: ${ids.size})`;
     mark(ids);

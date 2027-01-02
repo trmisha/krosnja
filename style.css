@@ -196,6 +196,26 @@ a.ghost{display:inline-flex;align-items:center;text-decoration:none}
 #news .x{margin:0;align-self:center}
 @media(max-width:760px){#news{top:116px;width:calc(100vw - 32px)}#news span{flex:1}}
 
+
+/* Označene osobe */
+.tagged{display:grid;gap:10px;margin-top:20px}
+.tagged>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.tagged>div>span:first-child:not(.who-chip){color:var(--dim);min-width:76px}
+.who-chip{display:inline-flex;align-items:center;gap:8px;min-height:44px;max-width:100%;padding:0 14px 0 6px;border:1px solid #6d8265;border-radius:22px;background:none;color:var(--on);text-align:left}
+button.who-chip:hover{background:#33452f}
+span.who-chip{border-color:transparent;background:#33452f}
+.who-chip b{font-size:22px;font-weight:400;line-height:1}
+.who-chip .portrait,.found .portrait{width:32px;height:32px;font-size:13px;color:#1d2b1a}
+.tags .tagged{margin-top:10px}
+.tags>small{display:block;margin-top:8px;color:var(--dim);font-size:16px}
+.found{display:grid;border-radius:10px;overflow:hidden;background:#fff;color:var(--ink)}
+.found:not(:empty){margin-top:6px}
+.found button{display:flex;align-items:center;gap:10px;min-height:50px;padding:6px 12px;border:0;background:none;text-align:left}
+.found button+button{border-top:1px solid var(--line)}
+.found button:hover{background:#eef6e6}
+.found small{display:block;color:var(--soft)}
+.found .quiet{padding:12px;margin:0}
+
 /* Strana koju otvara onaj ko je dobio link */
 .invite{height:auto;min-height:100dvh;overflow:auto;background:var(--card);color:var(--on)}
 .invite main{max-width:680px;margin:auto;padding:28px 20px max(40px,env(safe-area-inset-bottom));display:grid;gap:22px}
